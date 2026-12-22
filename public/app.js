@@ -298,7 +298,7 @@ function drawChart(holder, tip, candles, tf, opts) {
   showLast();
 }
 
-function chartBox(id, candles, tf0, k, since) {
+function chartBox(id, candles, tf0, k, since, canMcap) {
   const wrap = h('div', { class: 'chartbox' });
   const tip = h('div', { class: 'tip' });
   const holder = h('div', { class: 'chartholder' });
@@ -330,7 +330,7 @@ function chartBox(id, candles, tf0, k, since) {
     optRow.appendChild(b);
   };
   mkToggle('type', 'line', 'Line', 'Candles');
-  mkToggle('unit', 'mcap', 'MCap', 'Price');
+  if (canMcap) mkToggle('unit', 'mcap', 'MCap', 'Price'); // history can't be shown as market cap while the supply on the curve is still growing
   wrap.appendChild(tfRow); wrap.appendChild(optRow); wrap.appendChild(tip); wrap.appendChild(holder); wrap.appendChild(note);
   markTf(); redraw();
   return wrap;
@@ -352,7 +352,7 @@ async function openDetail(id) {
   sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links)), h('div', { class: 'sub' }, t.name))));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
-  sheet.appendChild(chartBox(t.id, t.candles, t.tf || '5m', t.mc_per_usd, t.since));
+  sheet.appendChild(chartBox(t.id, t.candles, t.tf || '5m', t.mc_per_usd, t.since, t.status === 'graduated'));
   const c = chips(t, true); if (c) sheet.appendChild(c);
   sheet.appendChild(h('div', { class: 'grid2' },
     box('PRICE IN XRS', t.price_xrs.toPrecision(4) + ' XRS'),

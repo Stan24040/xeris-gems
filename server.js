@@ -319,7 +319,8 @@ function view(rec, newest) {
   const out = {
     id: rec.id, sym: m.sym, name: m.name, img: m.img, status: rec.last.mode,
     price_xrs: m.px, price_usd: usd,
-    mcap: m.total / 1e9 * m.px * xrsUsd, fdv: m.total / 1e9 * m.px * xrsUsd,
+    // Same as Xeris: on the bonding curve market cap = tokens sold x price; on the DEX = total supply x price.
+    mcap: (m.mode === 'graduated' ? m.total : m.circ) / 1e9 * m.px * xrsUsd, fdv: m.total / 1e9 * m.px * xrsUsd,
     vol24: v24x * xrsUsd, vol24_xrs: v24x,
     chg1h: c1 ? c1.pct : null, chg6h: c6 ? c6.pct : null, chg24h: c24 ? c24.pct : null,
     age_h: age == null ? null : age / 3600e3,
@@ -439,7 +440,7 @@ async function detailView(id, tfKey) {
     desc: m.desc, creator: m.creator, collected: m.collected, target: m.target,
     vest_max_sell_pct: m.vestMax, pool: m.pool,
     tf, candles: buildCandles(rec, tf), since: (rec.pts && rec.pts.length) ? rec.pts[0][0] : (rec.hist[0] ? rec.hist[0].t : null),
-    mc_per_usd: v.price_usd > 0 ? v.mcap / v.price_usd : 0, // multiply a price by this to get market cap
+    mc_per_usd: m.total / 1e9, // total supply: multiply a price by this for market cap (only used for DEX tokens)
     info,
   });
 }
