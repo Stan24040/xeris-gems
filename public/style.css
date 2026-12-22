@@ -81,3 +81,14 @@ main{padding:0 0 24px}
 .adm .acts{display:flex;gap:8px;margin-top:8px}
 .adm .acts .btn{flex:1}
 .adm label{display:block;font-size:12px;color:var(--mut);margin:8px 0 4px}
+
+.info{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 14px;margin:12px 0}
+.ititle{font-size:11px;font-weight:700;letter-spacing:.6px;color:var(--mut);padding:8px 0}
+.irow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:14px}
+.il{color:var(--mut);flex:0 0 auto}
+.iv{text-align:right;font-weight:600;min-width:0;word-break:break-word}
+.addr{display:inline-flex;align-items:center;gap:8px}
+.addr code{font-size:13px}
+.mini{border:0;border-radius:8px;padding:4px 9px;font-size:12px;font-weight:700;background:var(--panel2);color:var(--txt);cursor:pointer}
+.iv .chips{justify-content:flex-end}
+.iv .chip{border:0;cursor:pointer}

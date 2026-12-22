@@ -20,7 +20,7 @@ const toks = {
 let reqs = 0;
 function state(t) {
   return { Launchpad: {
-    created_slot: t.created_slot, creator: 'CreatorAddr' + t.sym, creator_reward_bps: 100, creator_rewards_accrued: 0, description: 'Mock token ' + t.name + ' <script>alert(1)</script>' + t.name + ' <script>alert(1)</script>',
+    created_slot: t.created_slot, creator: ('CreatorAddr' + (t.sym === 'NEW' ? 'LFG' : t.sym) + 'x'.repeat(40)).slice(0, 44), creator_reward_bps: 100, creator_rewards_accrued: 0, description: 'Mock token ' + t.name + ' <script>alert(1)</script>',
     dex_liquidity_supply: 4e17, dex_pool_id: t.dex_pool_id, finalized: t.finalized, image_url: t.sym === 'LFG' ? 'https://example.com/lfg.png' : 'javascript:alert(1)',
     name: t.name, sale_supply: 6e17, symbol: t.sym, target_liquidity_xrs: 2e15, token_id: 'lp_' + t.id,
     tokens_remaining: 6e17 - t.xrs_collected * 100, total_supply: 1e18, trade_count: t.trade_count,
@@ -49,6 +49,8 @@ http.createServer((req, res) => {
     list.push({ contract_id: 'xrs-xusdc-mainnet-v1', created_slot: 1, is_active: true, owner: 'o', type: 'Swap' });
     return send({ success: true, count: list.length, contracts: list, next_after: 'xrs-xusdc-mainnet-v1' });
   }
+  const am = p.match(/^\/token\/accounts\/(CreatorAddr[A-Za-z0-9]+)$/);
+  if (am) return send({ accounts: Object.values(toks).filter((t) => am[1].startsWith('CreatorAddr' + (t.sym === 'NEW' ? 'LFG' : t.sym))).map((t) => ({ token_id: 'lp_' + t.id, balance: 5e15 })) });
   if (p === '/tokens') return send({ count: 2, tokens: Object.values(toks).map((t) => ({ token_id: 'lp_' + t.id })).concat([{ token_id: 'xeris_usdc' }]) });
   if (p === '/v2/blocks') {
     const s = curSlot(); const data = [];

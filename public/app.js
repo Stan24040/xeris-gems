@@ -363,6 +363,7 @@ async function openDetail(id) {
     box('AGE', t.age_h == null ? '—' : fmtAge(t.age_h)),
     box('1H / 6H', fmtPct(t.chg1h) + ' / ' + fmtPct(t.chg6h), pctClass(t.chg6h)),
     box(t.status === 'curve' ? 'CURVE PROGRESS' : 'STATUS', t.status === 'curve' ? t.progress.toFixed(1) + '% (' + Math.round(t.collected).toLocaleString() + ' / ' + Math.round(t.target).toLocaleString() + ' XRS)' : (STATUS[t.status] || t.status))));
+  const ic = infoCard(t); if (ic) sheet.appendChild(ic);
   if (t.vesting) sheet.appendChild(h('div', { class: 'desc' }, 'This token has sell limits: at most ' + t.vest_max_sell_pct + '% of a holding can be sold per period.'));
   if (t.desc) sheet.appendChild(h('div', { class: 'desc' }, t.desc));
   const copy = h('button', { class: 'btn ghost', type: 'button' }, 'Copy');
@@ -375,6 +376,61 @@ async function openDetail(id) {
   sheet.appendChild(socialForm(t));
   m.textContent = ''; m.appendChild(sheet);
 }
+
+// ── Token info card (dexdata style rows) ───────────────────────────────────
+function fmtCompact(n) {
+  if (!Number.isFinite(n)) return '—';
+  const a = Math.abs(n);
+  if (a >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+  if (a >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+  if (a >= 1e3) return (n / 1e3).toFixed(2) + 'K';
+  return n.toFixed(a >= 100 ? 0 : 2);
+}
+function shortAddr(a) { a = String(a || ''); return a.length > 14 ? a.slice(0, 5) + '…' + a.slice(-5) : a; }
+function copyChip(text) {
+  const b = h('button', { class: 'mini', type: 'button' }, 'Copy');
+  b.addEventListener('click', () => { try { navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch (e) { b.textContent = 'Select manually'; } });
+  return h('span', { class: 'addr' }, h('code', null, shortAddr(text)), b);
+}
+function irow(label, value) { return h('div', { class: 'irow' }, h('span', { class: 'il' }, label), h('span', { class: 'iv' }, value)); }
+
+function infoCard(t) {
+  const i = t.info;
+  if (!i) return null;
+  const card = h('div', { class: 'info' });
+  card.appendChild(h('div', { class: 'ititle' }, 'TOKEN INFO'));
+  if (i.created_ms) {
+    const d = new Date(i.created_ms).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    card.appendChild(irow('Token created', d + (t.age_h != null ? ' · ' + fmtAge(t.age_h) + ' ago' : '')));
+  }
+  if (i.token_id) card.appendChild(irow(t.sym + ' token', copyChip(i.token_id)));
+  card.appendChild(irow('Contract', copyChip(t.id)));
+  if (i.creator) card.appendChild(irow('Dev', copyChip(i.creator)));
+  card.appendChild(irow('Dev holds now', i.dev_hold ? i.dev_hold.pct.toFixed(2) + '% · ' + fmtCompact(i.dev_hold.amount) + ' ' + t.sym : 'Unavailable'));
+  if (i.other_launches && i.other_launches.length) {
+    const box = h('span', { class: 'chips' });
+    i.other_launches.forEach((o) => {
+      const b = h('button', { class: 'chip', type: 'button' }, o.sym + ' · ' + (STATUS[o.status] || o.status));
+      b.addEventListener('click', () => openDetail(o.id));
+      box.appendChild(b);
+    });
+    card.appendChild(irow("Dev's other launches", box));
+  } else card.appendChild(irow("Dev's other launches", 'None seen'));
+  card.appendChild(irow('Creator reward', i.reward_pct + '% · ' + fmtCompact(i.reward_earned) + ' XRS earned'));
+  card.appendChild(irow('Launchpad', i.launchpad));
+  card.appendChild(irow('Exchange', i.exchange));
+  if (i.pair) {
+    card.appendChild(irow('Top pair', i.pair.name));
+    card.appendChild(irow('Pool', copyChip(i.pair.pool)));
+  }
+  card.appendChild(irow('Supply', fmtCompact(i.supply)));
+  if (i.supply > 0) {
+    const pc = (x) => (x / i.supply * 100).toFixed(1) + '%';
+    card.appendChild(irow('Split', 'Sale ' + pc(i.sale) + ' · DEX liquidity ' + pc(i.dex) + ' · Other ' + pc(i.other)));
+  }
+  return card;
+}
+
 function closeBtn() { return h('button', { class: 'x', type: 'button', 'aria-label': 'Close', on: { click: closeDetail } }, '×'); }
 function closeDetail() { openId = null; const m = $('#modal'); m.hidden = true; m.textContent = ''; }
 

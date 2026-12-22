@@ -183,6 +183,8 @@ function ingest(id, c, st, sw) {
     vesting: !!st.vesting_enabled, vestMax: num(st.vesting_max_sell_pct),
     pool: st.dex_pool_id ? cleanText(st.dex_pool_id, 80) : null,
     liq: mode === 'graduated' ? resX / 1e9 * 2 : num(st.xrs_collected) / 1e9, // XRS value locked
+    sale, dexLiq: num(st.dex_liquidity_supply), tokenId: cleanText(st.token_id, 80),
+    crBps: num(st.creator_reward_bps), crAccrued: num(st.creator_rewards_accrued),
   };
   tokens.set(id, rec);
 
@@ -376,16 +378,69 @@ function buildCandles(rec, tf) {
   return out.slice(-MAX_CANDLES);
 }
 
-function detailView(id, tfKey) {
+// Dev (creator wallet) balances, read from the node and cached for a minute.
+const devCache = new Map();
+const ADDR_RE = /^[A-Za-z0-9]{32,50}$/;
+async function devBalances(creator) {
+  if (!ADDR_RE.test(creator)) return null;
+  const hit = devCache.get(creator);
+  if (hit && Date.now() - hit.t < 60000) return hit.map;
+  let map = null;
+  try {
+    const j = await getJson(RPC + '/token/accounts/' + creator, 8000);
+    const arr = Array.isArray(j) ? j : (j && (j.accounts || j.token_accounts || j.tokens || j.data)) || [];
+    map = new Map();
+    for (const a of Array.isArray(arr) ? arr : []) {
+      const id = a && (a.token_id || a.mint || a.token || a.id);
+      const bal = a && (a.balance != null ? a.balance : a.amount != null ? a.amount : a.raw_balance);
+      if (typeof id === 'string' && bal != null && Number.isFinite(Number(bal))) map.set(id, Number(bal));
+    }
+  } catch (e) { map = null; }
+  if (devCache.size > 200) devCache.clear();
+  devCache.set(creator, { t: Date.now(), map });
+  return map;
+}
+
+function otherLaunches(rec) {
+  const out = [];
+  for (const r of tokens.values()) {
+    if (r === rec || !r.m || !r.last || r.m.creator !== rec.m.creator) continue;
+    out.push({ id: r.id, sym: r.m.sym, name: r.m.name, status: r.last.mode });
+  }
+  return out.slice(0, 12);
+}
+
+async function detailView(id, tfKey) {
   const rec = tokens.get(id);
   if (!rec || !rec.m) return null;
   const tf = TFS[tfKey] ? tfKey : '5m';
   const v = view(rec, newestSet());
+  const m = rec.m;
+  const age = ageMs(m.created_slot);
+  const bal = await devBalances(m.creator);
+  let devHold = null;
+  if (bal && m.tokenId) {
+    const raw = bal.get(m.tokenId) || 0;
+    devHold = { amount: raw / 1e9, pct: m.total > 0 ? raw / m.total * 100 : 0 };
+  }
+  const other = Math.max(0, m.total - m.sale - m.dexLiq);
+  const info = {
+    created_ms: age == null ? null : Date.now() - age,
+    creator: m.creator, token_id: m.tokenId || null,
+    supply: m.total / 1e9, sale: m.sale / 1e9, dex: m.dexLiq / 1e9, other: other / 1e9,
+    reward_pct: m.crBps / 100, reward_earned: m.crAccrued / 1e9,
+    launchpad: 'Xeris Launchpad',
+    exchange: m.mode === 'graduated' ? 'Xeris DEX' : 'Bonding curve',
+    pair: m.mode === 'graduated' && m.pool ? { name: m.sym + ' / XRS', pool: m.pool } : null,
+    dev_hold: devHold,
+    other_launches: otherLaunches(rec),
+  };
   return Object.assign(v, {
-    desc: rec.m.desc, creator: rec.m.creator, collected: rec.m.collected, target: rec.m.target,
-    vest_max_sell_pct: rec.m.vestMax, pool: rec.m.pool,
+    desc: m.desc, creator: m.creator, collected: m.collected, target: m.target,
+    vest_max_sell_pct: m.vestMax, pool: m.pool,
     tf, candles: buildCandles(rec, tf), since: (rec.pts && rec.pts.length) ? rec.pts[0][0] : (rec.hist[0] ? rec.hist[0].t : null),
     mc_per_usd: v.price_usd > 0 ? v.mcap / v.price_usd : 0, // multiply a price by this to get market cap
+    info,
   });
 }
 
@@ -615,8 +670,10 @@ const server = http.createServer((req, res) => {
     if (p.startsWith('/api/token/')) {
       const id = decodeURIComponent(p.slice('/api/token/'.length)).toLowerCase();
       if (!LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
-      const d = detailView(id, url.searchParams.get('tf'));
-      return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not found' });
+      detailView(id, url.searchParams.get('tf'))
+        .then((d) => (d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not found' })))
+        .catch(() => sendJson(res, 500, { error: 'failed' }));
+      return;
     }
     return sendJson(res, 404, { error: 'not found' });
   }
