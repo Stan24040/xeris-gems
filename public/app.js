@@ -411,6 +411,7 @@ async function openDetail(id) {
     sheet.appendChild(h('div', { class: 'note' }, 'ATH is the highest price this screener has recorded' + (t.since ? ' (since ' + new Date(t.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ')' : '') + '.'));
   }
   const ic = infoCard(t); if (ic) sheet.appendChild(ic);
+  sheet.appendChild(holdersBox(t));
   if (t.vesting) sheet.appendChild(h('div', { class: 'desc' }, 'This token has sell limits: at most ' + t.vest_max_sell_pct + '% of a holding can be sold per period.'));
   if (t.desc) sheet.appendChild(h('div', { class: 'desc' }, t.desc));
   const copy = h('button', { class: 'btn ghost', type: 'button' }, 'Copy');
@@ -440,6 +441,29 @@ function copyChip(text) {
   return h('span', { class: 'addr' }, h('code', null, shortAddr(text)), b);
 }
 function irow(label, value) { return h('div', { class: 'irow' }, h('span', { class: 'il' }, label), h('span', { class: 'iv' }, value)); }
+
+function holdersBox(t) {
+  const wrap = h('div', { class: 'holders' });
+  const title = h('div', { class: 'ititle' }, 'HOLDERS');
+  const body = h('div', { class: 'hbody' }, h('div', { class: 'note' }, 'Loading…'));
+  wrap.appendChild(title); wrap.appendChild(body);
+  fetch('/api/holders/' + encodeURIComponent(t.id)).then((r) => { if (!r.ok) throw new Error(); return r.json(); }).then((d) => {
+    title.textContent = 'HOLDERS (' + Number(d.count).toLocaleString() + ')';
+    body.textContent = '';
+    if (!d.holders.length) { body.appendChild(h('div', { class: 'note' }, 'No holders yet.')); return; }
+    d.holders.forEach((x, i) => {
+      const short = x.a.slice(0, 4) + '…' + x.a.slice(-4);
+      body.appendChild(h('div', { class: 'hrow' },
+        h('span', { class: 'hn' }, String(i + 1)),
+        (() => { const sp = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short); sp.addEventListener('click', () => { try { navigator.clipboard.writeText(x.a); sp.textContent = 'Copied'; setTimeout(() => { sp.textContent = short; }, 1200); } catch (e) {} }); return sp; })(),
+        x.dev ? h('span', { class: 'tag' }, 'Dev') : null,
+        h('span', { class: 'hp' }, x.pct == null ? '' : x.pct.toFixed(x.pct < 0.1 ? 3 : 2) + '%'),
+        h('span', { class: 'hb' }, fmtCompact(x.bal))));
+    });
+    if (d.count > d.holders.length) body.appendChild(h('div', { class: 'note' }, 'Showing the top ' + d.holders.length + ' holders. Balances are read from the Xeris node and may include the bonding curve and pool wallets.'));
+  }).catch(() => { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Holders are not available right now.')); });
+  return wrap;
+}
 
 function infoCard(t) {
   const i = t.info;

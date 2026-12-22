@@ -628,6 +628,28 @@ function otherLaunches(rec) {
   return out.slice(0, 12);
 }
 
+// Holders of one token, read from the node (cached for a minute). Balances come as raw 9-decimal numbers.
+const holdersCache = new Map();
+async function holdersView(id) {
+  const rec = tokens.get(id);
+  if (!rec || !rec.m || !rec.m.tokenId) return null;
+  const hit = holdersCache.get(id);
+  if (hit && Date.now() - hit.t < 60000) return hit.v;
+  const j = await getJson(RPC + '/v2/token/' + encodeURIComponent(rec.m.tokenId) + '/holders', 10000);
+  const list = Array.isArray(j && j.holders) ? j.holders : [];
+  const total = rec.m.total > 0 ? rec.m.total : 0;
+  const rows = list.map((x) => ({ a: String(x.address || ''), raw: num(x.balance) })).filter((x) => ADDR_RE.test(x.a) && x.raw > 0).sort((p, q) => q.raw - p.raw);
+  const v = {
+    count: Number.isFinite(Number(j.holder_count)) ? Number(j.holder_count) : rows.length,
+    supply: total / 1e9,
+    holders: rows.slice(0, 50).map((x) => ({ a: x.a, bal: x.raw / 1e9, pct: total > 0 ? x.raw / total * 100 : null, dev: x.a === rec.m.creator })),
+    t: Date.now(),
+  };
+  holdersCache.set(id, { t: Date.now(), v });
+  if (holdersCache.size > 150) holdersCache.delete(holdersCache.keys().next().value);
+  return v;
+}
+
 async function detailView(id, tfKey) {
   const rec = tokens.get(id);
   if (!rec || !rec.m) return null;
@@ -984,6 +1006,12 @@ const server = http.createServer((req, res) => {
     if (p === '/api/xrs') {
       const v = xrsView(url.searchParams.get('tf'));
       return v ? sendJson(res, 200, v) : sendJson(res, 503, { error: 'no data yet' });
+    }
+    if (p.startsWith('/api/holders/')) {
+      const id = decodeURIComponent(p.slice('/api/holders/'.length)).toLowerCase();
+      if (!LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
+      holdersView(id).then((d) => (d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not found' }))).catch(() => sendJson(res, 502, { error: 'Holders are not available right now' }));
+      return;
     }
     if (p.startsWith('/api/token/')) {
       const id = decodeURIComponent(p.slice('/api/token/'.length)).toLowerCase();
