@@ -181,8 +181,17 @@ function ingest(id, c, st, sw) {
     collected: num(st.xrs_collected) / 1e9, target: num(st.target_liquidity_xrs) / 1e9,
     vesting: !!st.vesting_enabled, vestMax: num(st.vesting_max_sell_pct),
     pool: st.dex_pool_id ? cleanText(st.dex_pool_id, 80) : null,
+    liq: mode === 'graduated' ? resX / 1e9 * 2 : num(st.xrs_collected) / 1e9, // XRS value locked
   };
   tokens.set(id, rec);
+
+  // dense price points for charts: one per poll, kept 24h
+  rec.pts = rec.pts || [];
+  if (xrsUsd > 0) {
+    rec.pts.push([now, px * xrsUsd]);
+    const c24 = now - 86400e3;
+    while (rec.pts.length && rec.pts[0][0] < c24) rec.pts.shift();
+  }
 
   if (xrsUsd > 0 && now - rec.lastSnap >= SNAP_MS) {
     const snap = { id, t: now, px, usd: px * xrsUsd, mc: total / 1e9 * px * xrsUsd, tc: rec.last.tc, vol: rec.volAcc, st: mode };
@@ -244,7 +253,7 @@ function view(rec, newest) {
     age_h: age == null ? null : age / 3600e3,
     progress: m.progress, trades: rec.last.tc,
     trades1h: c1 ? Math.max(0, rec.last.tc - c1.tc) : null,
-    created_slot: m.created_slot, vesting: m.vesting,
+    created_slot: m.created_slot, vesting: m.vesting, liq: m.liq * xrsUsd,
   };
   out.gem = scoreGem(out, rec, newest, now, volSince(rec, now - 3600e3));
   return out;
@@ -260,19 +269,33 @@ function listView() {
   return Array.from(tokens.values()).filter((r) => r.m && r.last).map((r) => view(r, newest));
 }
 
-function detailView(id) {
+const RANGES = { '1h': 3600e3, '6h': 6 * 3600e3, '24h': 86400e3, '7d': KEEP_MS };
+
+function buildSeries(rec, rangeKey) {
+  const now = Date.now();
+  const from = now - (RANGES[rangeKey] || RANGES['24h']);
+  const pts = rec.pts || [];
+  const firstPt = pts.length ? pts[0][0] : now;
+  let out = [];
+  for (const p of rec.hist) if (p.t >= from && p.t < firstPt && p.usd > 0) out.push([p.t, p.usd]);
+  for (const p of pts) if (p[0] >= from && p[1] > 0) out.push(p);
+  if (out.length > 240) {
+    const step = out.length / 240, r = [];
+    for (let i = 0; i < 240; i++) r.push(out[Math.floor(i * step)]);
+    r.push(out[out.length - 1]);
+    out = r;
+  }
+  return out;
+}
+
+function detailView(id, rangeKey) {
   const rec = tokens.get(id);
   if (!rec || !rec.m) return null;
+  const rk = RANGES[rangeKey] ? rangeKey : '24h';
   const v = view(rec, newestSet());
-  const h = rec.hist;
-  const step = Math.max(1, Math.ceil(h.length / 200));
-  const series = [];
-  for (let i = 0; i < h.length; i += step) series.push([h[i].t, h[i].usd]);
-  if (h.length && (h.length - 1) % step !== 0) series.push([h[h.length - 1].t, h[h.length - 1].usd]);
-  if (xrsUsd > 0) series.push([Date.now(), rec.m.px * xrsUsd]);
   return Object.assign(v, {
     desc: rec.m.desc, creator: rec.m.creator, collected: rec.m.collected, target: rec.m.target,
-    vest_max_sell_pct: rec.m.vestMax, pool: rec.m.pool, series,
+    vest_max_sell_pct: rec.m.vestMax, pool: rec.m.pool, range: rk, series: buildSeries(rec, rk),
   });
 }
 
@@ -371,7 +394,7 @@ const server = http.createServer((req, res) => {
     if (p.startsWith('/api/token/')) {
       const id = decodeURIComponent(p.slice('/api/token/'.length)).toLowerCase();
       if (!LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
-      const d = detailView(id);
+      const d = detailView(id, url.searchParams.get('range'));
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not found' });
     }
     return sendJson(res, 404, { error: 'not found' });

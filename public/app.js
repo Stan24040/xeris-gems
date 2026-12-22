@@ -141,25 +141,92 @@ function render() {
 }
 
 // ── Detail sheet ────────────────────────────────────────────────────────────
-function spark(series) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 320 110'); svg.setAttribute('class', 'chart'); svg.setAttribute('preserveAspectRatio', 'none');
+const RANGE_TABS = [['1h', '1H'], ['6h', '6H'], ['24h', '24H'], ['7d', '7D']];
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+function fmtTime(t, range) {
+  const d = new Date(t);
+  return range === '7d' ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+// Interactive line/area chart. Drag a finger across it to read price and time.
+function drawChart(holder, tip, series, range) {
+  holder.textContent = '';
+  const W = 360, H = 190, L = 8, R = 8, T = 18, B = 24;
   const pts = (series || []).filter((p) => p[1] > 0);
+  const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart' });
+  holder.appendChild(svg);
   if (pts.length < 2) {
-    const t = document.createElementNS(ns, 'text');
-    t.setAttribute('x', '160'); t.setAttribute('y', '60'); t.setAttribute('text-anchor', 'middle'); t.setAttribute('fill', '#8791a7'); t.setAttribute('font-size', '13');
-    t.textContent = 'Collecting price history…'; svg.appendChild(t); return svg;
+    const t = svgEl('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', fill: '#8791a7', 'font-size': '13' });
+    t.textContent = 'Chart builds as prices are recorded'; svg.appendChild(t);
+    tip.textContent = ''; return;
   }
   const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
   let lo = Infinity, hi = -Infinity;
   pts.forEach((p) => { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); });
-  const span = hi - lo || hi || 1;
-  const d = pts.map((p, i) => (i ? 'L' : 'M') + (((p[0] - t0) / Math.max(1, t1 - t0)) * 312 + 4).toFixed(1) + ' ' + (100 - ((p[1] - lo) / span) * 86).toFixed(1)).join(' ');
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', d); path.setAttribute('fill', 'none'); path.setAttribute('stroke-width', '2');
-  path.setAttribute('stroke', pts[pts.length - 1][1] >= pts[0][1] ? '#2ee59d' : '#ff4d6a');
-  svg.appendChild(path); return svg;
+  let span = hi - lo;
+  if (!(span > 0)) { span = hi * 0.04; lo = hi - span / 2; }
+  const X = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
+  const Y = (v) => T + (1 - (v - lo) / span) * (H - T - B);
+  const up = pts[pts.length - 1][1] >= pts[0][1];
+  const col = up ? '#2ee59d' : '#ff4d6a';
+  const line = pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
+  const defs = svgEl('defs', {});
+  const g = svgEl('linearGradient', { id: 'gfill', x1: '0', y1: '0', x2: '0', y2: '1' });
+  g.appendChild(svgEl('stop', { offset: '0', 'stop-color': col, 'stop-opacity': '0.35' }));
+  g.appendChild(svgEl('stop', { offset: '1', 'stop-color': col, 'stop-opacity': '0' }));
+  defs.appendChild(g); svg.appendChild(defs);
+  svg.appendChild(svgEl('path', { d: line + ' L' + X(t1).toFixed(1) + ' ' + (H - B) + ' L' + X(t0).toFixed(1) + ' ' + (H - B) + ' Z', fill: 'url(#gfill)' }));
+  svg.appendChild(svgEl('path', { d: line, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-linejoin': 'round' }));
+  const lab = (x, y, txt, anchor) => { const e = svgEl('text', { x, y, fill: '#8791a7', 'font-size': '10', 'text-anchor': anchor || 'start' }); e.textContent = txt; svg.appendChild(e); };
+  lab(L, 11, 'H ' + fmtPrice(hi)); lab(W - R, 11, 'L ' + fmtPrice(Math.min.apply(null, pts.map((p) => p[1]))), 'end');
+  lab(L, H - 6, fmtTime(t0, range)); lab(W - R, H - 6, fmtTime(t1, range), 'end');
+  const vl = svgEl('line', { y1: T, y2: H - B, stroke: '#8791a7', 'stroke-width': '1', visibility: 'hidden' });
+  const dot = svgEl('circle', { r: '4', fill: col, visibility: 'hidden' });
+  svg.appendChild(vl); svg.appendChild(dot);
+  const last = pts[pts.length - 1];
+  const showLast = () => { tip.textContent = fmtPrice(last[1]) + '  ·  ' + fmtTime(last[0], range); vl.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); };
+  const at = (clientX) => {
+    const r = svg.getBoundingClientRect();
+    const x = ((clientX - r.left) / Math.max(1, r.width)) * W;
+    let best = pts[0], bd = Infinity;
+    for (const p of pts) { const d = Math.abs(X(p[0]) - x); if (d < bd) { bd = d; best = p; } }
+    vl.setAttribute('x1', X(best[0])); vl.setAttribute('x2', X(best[0])); vl.setAttribute('visibility', 'visible');
+    dot.setAttribute('cx', X(best[0])); dot.setAttribute('cy', Y(best[1])); dot.setAttribute('visibility', 'visible');
+    tip.textContent = fmtPrice(best[1]) + '  ·  ' + fmtTime(best[0], range);
+  };
+  svg.addEventListener('pointerdown', (e) => at(e.clientX));
+  svg.addEventListener('pointermove', (e) => at(e.clientX));
+  svg.addEventListener('pointerleave', showLast);
+  svg.addEventListener('pointerup', showLast);
+  showLast();
+}
+
+function chartBox(id, series, range) {
+  const wrap = h('div', { class: 'chartbox' });
+  const tip = h('div', { class: 'tip' });
+  const holder = h('div', { class: 'chartholder' });
+  const tabsRow = h('div', { class: 'rng' });
+  let cur = range;
+  const buttons = {};
+  const mark = () => RANGE_TABS.forEach(([k]) => { buttons[k].className = 'rb' + (k === cur ? ' on' : ''); });
+  RANGE_TABS.forEach(([k, label]) => {
+    const b = h('button', { type: 'button', class: 'rb' }, label);
+    b.addEventListener('click', async () => {
+      cur = k; mark();
+      try {
+        const r = await fetch('/api/token/' + encodeURIComponent(id) + '?range=' + k);
+        if (!r.ok) throw new Error();
+        const j = await r.json();
+        if (cur === k) drawChart(holder, tip, j.series, k);
+      } catch (e) { /* keep current chart */ }
+    });
+    buttons[k] = b; tabsRow.appendChild(b);
+  });
+  wrap.appendChild(tabsRow); wrap.appendChild(tip); wrap.appendChild(holder);
+  mark(); drawChart(holder, tip, series, range);
+  return wrap;
 }
 function box(label, value, cls) { return h('div', { class: 'box' }, h('span', null, label), h('b', { class: cls || '' }, value)); }
 
@@ -177,12 +244,12 @@ async function openDetail(id) {
   sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('h2', null, t.sym), h('div', { class: 'sub' }, t.name))));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
-  sheet.appendChild(spark(t.series));
+  sheet.appendChild(chartBox(t.id, t.series, t.range || '24h'));
   const c = chips(t, true); if (c) sheet.appendChild(c);
   sheet.appendChild(h('div', { class: 'grid2' },
     box('PRICE IN XRS', t.price_xrs.toPrecision(4) + ' XRS'),
     box('MARKET CAP', fmtUsd(t.mcap)),
-    box('FULL VALUE', fmtUsd(t.fdv)),
+    box('LIQUIDITY', fmtUsd(t.liq)),
     box('VOLUME 24H (EST.)', fmtUsd(t.vol24)),
     box('TRADES (ALL TIME)', String(t.trades)),
     box('AGE', t.age_h == null ? '—' : fmtAge(t.age_h)),

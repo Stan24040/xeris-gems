@@ -46,7 +46,13 @@ main{padding:0 0 24px}
 .sheet h2{margin:0;font-size:22px}
 .x{float:right;border:0;background:var(--panel);color:var(--txt);width:34px;height:34px;border-radius:10px;font-size:18px;cursor:pointer}
 .big{font-size:30px;font-weight:800;margin:14px 0 4px}
-.chart{width:100%;height:110px;background:var(--panel);border-radius:12px;margin:12px 0}
+.chartbox{margin:12px 0}
+.chartholder{background:var(--panel);border-radius:12px;overflow:hidden}
+.chart{display:block;width:100%;height:auto;aspect-ratio:360/190;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.rng{display:flex;gap:8px;margin-bottom:8px}
+.rb{flex:1;border:1px solid var(--line);background:var(--panel);color:var(--mut);padding:7px 0;border-radius:10px;font-weight:700;font-size:13px;cursor:pointer}
+.rb.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.tip{min-height:20px;font-size:13px;color:var(--txt);margin-bottom:6px;font-weight:600}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
 .box{background:var(--panel);border-radius:12px;padding:10px 12px}
 .box span{display:block;color:var(--mut);font-size:11px;letter-spacing:.4px}
