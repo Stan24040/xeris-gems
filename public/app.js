@@ -464,7 +464,7 @@ async function openXrs() {
   if (t.supply) boxes.push(box('TOTAL SUPPLY', fmtCompact(t.supply.total) + ' XRS'));
   if (t.supply && t.supply.circ) boxes.push(box('CIRCULATING', fmtCompact(t.supply.circ) + ' XRS'));
   if (t.liq != null) boxes.push(box('POOL LIQUIDITY', fmtUsd(t.liq)));
-  boxes.push(box('VOLUME 24H (EST.)', fmtUsd(t.vol24)));
+  boxes.push(box(t.vol_src === 'node' ? 'VOLUME 24H' : 'VOLUME 24H (EST.)', fmtUsd(t.vol24)));
   boxes.push(box('1H / 6H', fmtPct(t.chg1h) + ' / ' + fmtPct(t.chg6h), pctClass(t.chg6h)));
   boxes.push(box('PAIR', 'XRS / xUSDC'));
   if (t.ath) {
@@ -477,6 +477,7 @@ async function openXrs() {
     const n = t.net;
     if (n.staked > 0) nb.push(box('TOTAL STAKED', fmtCompact(n.staked) + ' XRS' + (t.supply && (t.supply.circ || t.supply.total) ? ' (' + (n.staked / (t.supply.circ || t.supply.total) * 100).toFixed(1) + '% of circulating)' : '')));
     if (n.staked > 0) nb.push(box('STAKED VALUE', fmtUsd(n.staked * t.price_usd)));
+    if (t.mining) { nb.push(box('TOTAL MINED', fmtCompact(t.mining.mined) + ' XRS')); nb.push(box('MINING LEFT', fmtCompact(Math.max(0, t.mining.cap - t.mining.mined)) + ' XRS')); if (t.mining.reward) nb.push(box('BLOCK REWARD', t.mining.reward + ' XRS')); if (t.mining.wrapped) nb.push(box('WRAPPED (wXRS)', fmtCompact(t.mining.wrapped) + ' XRS')); }
     if (n.validators) nb.push(box('VALIDATORS', String(n.validators)));
     if (n.height) nb.push(box('BLOCK HEIGHT', n.height.toLocaleString()));
     if (n.accounts) nb.push(box('ACCOUNTS', n.accounts.toLocaleString()));
@@ -484,8 +485,10 @@ async function openXrs() {
   }
   sheet.appendChild(h('div', { class: 'grid2' }, boxes));
   if (nb.length) { sheet.appendChild(h('div', { class: 'note' }, 'Network')); sheet.appendChild(h('div', { class: 'grid2' }, nb)); }
-  const bits = ['Price is the XRS/xUSDC pool on the Xeris DEX.', 'Volume is estimated from pool movement.'];
-  if (t.supply) bits.push('Supply figures are set by hand (700M total, 500M still to be mined over 100 years), because the node does not report them. Market cap uses the circulating supply.');
+  const bits = ['Price is the XRS/xUSDC pool on the Xeris DEX.'];
+  if (t.vol_src !== 'node') bits.push('Volume is estimated from pool movement.');
+  if (t.supply && t.supply.src === 'node') bits.push('Supply, mining and pool volume come from the Xeris node. Market cap uses the circulating supply.');
+  else if (t.supply) bits.push('Supply figures are set by hand (700M total), because the node could not be read. Market cap uses the circulating supply.');
   else bits.push('Supply and market cap are not shown because the node does not report the XRS supply.');
   if (t.since) bits.push('ATH is the highest price this screener has recorded (since ' + new Date(t.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ').');
   sheet.appendChild(h('div', { class: 'desc' }, bits.join(' ')));

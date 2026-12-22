@@ -106,7 +106,7 @@ async function updateXrsPrice() {
 
 // ── XRS coin page: its own price history, ATH, pool liquidity/volume and (if the node exposes it) supply ──
 const xrsRec = { pts: [], hist: [], volCum: 0, prevUsdc: 0, lastSnap: 0, pool: null };
-// The node does not report supply. Xeris: 700M total, about 200M circulating (500M mined over 100 years). Whole coins.
+// Fallback only: Xeris is 700M total (200M genesis + 500M mined over 100 years). The node's /market/supply overrides these.
 const XRS_SUPPLY_ENV = Number(process.env.XRS_SUPPLY) || 700e6;
 const XRS_CIRC_ENV = Number(process.env.XRS_CIRCULATING) || 200e6;
 const xrsSupply = { total: XRS_SUPPLY_ENV, circ: Math.min(XRS_CIRC_ENV, XRS_SUPPLY_ENV), t: 0, src: 'configured' };
@@ -147,32 +147,27 @@ async function updateXrsNet() {
   };
 }
 
-const SUPPLY_PATHS = ['/v2/supply', '/supply', '/v2/stats', '/stats', '/v2/network', '/v2/network/stats', '/v2/info', '/info', '/v2/status', '/status'];
-function findSupply(o, depth) {
-  if (!o || typeof o !== 'object' || depth > 3) return null;
-  const pick = (k) => {
-    const v = Number(o[k]);
-    if (!(v > 0)) return 0;
-    const dec = Number(o.decimals);
-    if (dec > 0 && dec <= 18) return v / Math.pow(10, dec);
-    return v >= 1e14 ? v / 1e9 : v; // raw base units look huge, whole coins do not
-  };
-  const total = pick('total_supply') || pick('totalSupply') || pick('supply');
-  const circ = pick('circulating_supply') || pick('circulatingSupply');
-  if (total || circ) return { total: total || circ, circ: circ || 0 };
-  for (const k of Object.keys(o)) { const r = findSupply(o[k], depth + 1); if (r) return r; }
-  return null;
-}
-async function updateXrsSupply() {
-  if (XRS_SUPPLY_ENV || Date.now() - xrsSupply.t < 3600e3) return;
-  xrsSupply.t = Date.now();
-  for (const path of SUPPLY_PATHS) {
-    try {
-      const j = await getJson(RPC + path, 6000);
-      const r = findSupply(j, 0);
-      if (r) { xrsSupply.total = r.total; xrsSupply.circ = r.circ; xrsSupply.src = path; console.log('[xrs] supply from ' + path + ': ' + r.total); return; }
-    } catch (e) { /* endpoint not there */ }
-  }
+// Real supply, mining and XRS pool numbers from the node (the same feeds the Xeris DEX uses).
+const xrsNode = { t: 0, mining: null, pool: null };
+async function updateXrsNode() {
+  if (Date.now() - xrsNode.t < 60000) return;
+  xrsNode.t = Date.now();
+  try {
+    const j = await getJson(RPC + '/market/supply', 6000);
+    const sp = j && j.supply, mn = j && j.mining;
+    if (sp && sp.status === 'available' && num(sp.circulating_raw) > 0) {
+      const dec = Math.pow(10, num(sp.decimals) || 9);
+      xrsSupply.circ = num(sp.circulating_raw) / dec;
+      if (mn && num(mn.genesis_allocation_raw) > 0 && num(mn.emission_cap_raw) > 0) xrsSupply.total = (num(mn.genesis_allocation_raw) + num(mn.emission_cap_raw)) / dec;
+      xrsSupply.src = 'node';
+      xrsNode.mining = mn ? { mined: num(mn.total_mined_raw) / dec, cap: num(mn.emission_cap_raw) / dec, reward: num(mn.current_block_reward_xrs), wrapped: num(sp.wrapped_supply_raw) / dec } : null;
+    }
+  } catch (e) { /* keep the last values */ }
+  try {
+    const j = await getJson(RPC + '/v2/pools?limit=50', 8000);
+    const p = ((j && j.pools) || []).find((x) => x && x.pool_id === XRS_POOL);
+    if (p && Number.isFinite(Number(p.volume_24h))) xrsNode.pool = { vol24: Number(p.volume_24h), tvl: Number(p.total_value_locked) };
+  } catch (e) { /* keep the last values */ }
 }
 
 function xrsSeries() {
@@ -203,7 +198,9 @@ function xrsView(tfKey) {
   return {
     price_usd: xrsUsd, chg1h: chg(3600e3), chg6h: chg(6 * 3600e3), chg24h: chg(86400e3),
     tf, candles: candlesFromSrc(ser, tf), since: ser[0][0],
-    liq: xrsRec.pool ? xrsRec.pool.usdc * 2 : null, vol24: vol,
+    liq: xrsNode.pool && xrsNode.pool.tvl > 0 ? xrsNode.pool.tvl : (xrsRec.pool ? xrsRec.pool.usdc * 2 : null),
+    vol24: xrsNode.pool ? xrsNode.pool.vol24 : vol, vol_src: xrsNode.pool ? 'node' : 'est',
+    mining: xrsNode.mining,
     pool: XRS_POOL, net: xrsNet.v,
     supply: sup ? { total: sup.total, circ: sup.circ || null, src: sup.src } : null,
     mcap: mcSupply ? mcSupply * xrsUsd : null,
@@ -634,7 +631,7 @@ async function detailView(id, tfKey) {
 async function poll() {
   try {
     try { await updateXrsPrice(); } catch (e) { console.log('[poll] xrs price: ' + e.message); }
-    updateXrsSupply().catch(() => {});
+    updateXrsNode().catch(() => {});
     updateXrsNet().catch(() => {});
     try { await updateSlot(); } catch (e) { console.log('[poll] slot: ' + e.message); }
     const ids = await listLaunchpadIds();

@@ -52,6 +52,8 @@ http.createServer((req, res) => {
   const am = p.match(/^\/token\/accounts\/(CreatorAddr[A-Za-z0-9]+)$/);
   if (am) return send({ accounts: Object.values(toks).filter((t) => am[1].startsWith('CreatorAddr' + (t.sym === 'NEW' ? 'LFG' : t.sym))).map((t) => ({ token_id: 'lp_' + t.id, balance: 5e15 })) });
   if (p === '/tokens') return send({ count: 2, tokens: Object.values(toks).map((t) => ({ token_id: 'lp_' + t.id })).concat([{ token_id: 'xeris_usdc' }]) });
+  if (p === '/market/supply') return send({ schema_version: '2', status: 'ready', supply: { status: 'available', decimals: 9, circulating_raw: '204161510295257776', total_emitted_raw: '7498141488538872', wrapped_supply_raw: '12409175883362115' }, market: { symbol: 'XRS' }, mining: { total_mined_raw: '7498141488538872', total_staked_raw: '424525263931797', emission_cap_raw: '500000000000000000', genesis_allocation_raw: '200000000000000000', current_block_reward_xrs: '10.0' } });
+  if (p === '/v2/pools') return send({ count: 1, pools: [{ pool_id: 'xrs-xusdc-mainnet-v1', fee_bps: 30, total_value_locked: 204391.09, volume_24h: 17.39855972853635 }], success: true });
   if (p === '/v2/stats') return send({ success: true, data: { block_height: 749412, current_slot: 749412, total_transactions: 7326, total_accounts: 778, total_staked: 424525263931797, validator_count: 3, tps_estimate: 0.033 } });
   if (p === '/v2/blocks') {
     const s = curSlot(); const data = [];

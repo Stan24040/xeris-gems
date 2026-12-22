@@ -12,8 +12,8 @@ Live screener for Xeris launchpad tokens, with a Gem Finder tab. Plain Node (no 
 | Name | Default | Purpose |
 |---|---|---|
 | `ADMIN_KEY` | none | Turns on the `/admin` page for approving token socials and editing token info (name, ticker, logo, description). Use a long random value. Without it, no one can approve or set links. |
-| `XRS_SUPPLY` | 700000000 | Total XRS in whole coins (the node does not report it). |
-| `XRS_CIRCULATING` | 200000000 | Circulating XRS in whole coins. Update it as more is mined. Market cap = this x price. |
+| `XRS_SUPPLY` | 700000000 | Fallback total XRS (whole coins), used only if the node's `/market/supply` cannot be read. |
+| `XRS_CIRCULATING` | 200000000 | Fallback circulating XRS (whole coins), same rule. |
 | `MONGO_URL` | none | Saves history so it survives redeploys. Without it, history is in memory and resets on restart. |
 | `MONGO_DB` | `xerisgems` | Database name. |
 | `XERIS_RPC` | `https://mainnetrpc.xerisweb.com` | Node URL. |
