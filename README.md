@@ -1,0 +1,33 @@
+# Xeris Gem Screener
+
+Live screener for Xeris launchpad tokens, with a Gem Finder tab. Plain Node (no framework, no build step).
+
+## What it does
+- Reads every launchpad token from the Xeris mainnet node (`/v2/contracts`, `/contract/<id>`, pool contracts).
+- Prices, market cap, curve progress, age (from slot timestamps), trades.
+- Keeps its own history (a point every 5 minutes) to estimate volume and 1h / 6h / 24h change.
+- Gem Finder scores tokens: near graduation, new launch, buying activity, fresh graduate.
+
+## Environment variables (all optional)
+| Name | Default | Purpose |
+|---|---|---|
+| `MONGO_URL` | none | Saves history so it survives redeploys. Without it, history is in memory and resets on restart. |
+| `MONGO_DB` | `xerisgems` | Database name. |
+| `XERIS_RPC` | `https://mainnetrpc.xerisweb.com` | Node URL. |
+| `SITE_NAME` | `Xeris Gem Screener` | Title shown on the site. |
+| `BOT_URL` | `https://t.me/XerisTradingBot` | "Open trading bot" button. |
+| `POLL_MS` | `45000` | How often the node is read. |
+
+Tune the gem rules in the `GEM` object at the top of `server.js`.
+
+## Run locally
+    node server.js           # needs Node 18+
+    # offline test with a fake node:
+    node dev/mock-node.js &
+    XERIS_RPC=http://127.0.0.1:9100 POLL_MS=1000 SNAP_MS=2000 node server.js
+
+## Deploy on Railway
+1. Push this folder to a new private GitHub repo.
+2. Railway: New Project, Deploy from GitHub repo.
+3. (Optional) add `MONGO_URL` with a user that can only read and write the `xerisgems` database.
+4. Settings, Networking, Generate Domain.

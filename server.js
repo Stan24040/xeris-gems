@@ -1,0 +1,395 @@
+'use strict';
+// Xeris Gem Screener: polls the Xeris mainnet node, keeps its own price/volume history,
+// scores "gems" and serves a small website + JSON API. No framework, one optional dependency (mongodb).
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+// ── Config (all optional) ───────────────────────────────────────────────────
+const RPC = (process.env.XERIS_RPC || 'https://mainnetrpc.xerisweb.com').replace(/\/+$/, '');
+const PORT = Number(process.env.PORT) || 3000;
+const POLL_MS = Number(process.env.POLL_MS) || 45000;          // how often the node is read
+const SNAP_MS = Number(process.env.SNAP_MS) || 5 * 60 * 1000;  // how often a history point is stored
+const KEEP_MS = 7 * 24 * 3600 * 1000;                          // history kept for 7 days
+const XRS_POOL = process.env.XERIS_XRS_POOL || 'xrs-xusdc-mainnet-v1';
+const SITE_NAME = process.env.SITE_NAME || 'Xeris Gem Screener';
+const BOT_URL = process.env.BOT_URL || 'https://t.me/XerisTradingBot';
+const LP_ID_RE = /^[a-z0-9]{1,16}-[a-z0-9]{8,12}$/i;
+const PLATFORM_FEE = 0.0077; // curve platform fee, used to estimate volume from accrued fees
+
+// Gem Finder thresholds: tune here
+const GEM = { min: 30, graduatingFrom: 70, newHours: 48, freshHours: 48, buyTrades1h: 5, buyVol1hXrs: 50 };
+
+// ── State ───────────────────────────────────────────────────────────────────
+const tokens = new Map(); // id -> record
+let xrsUsd = 0;
+let updatedAt = 0;
+let db = null;
+const slotInfo = { slot: null, msPerSlot: null, at: 0 };
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+async function getJson(url, timeout) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeout || 12000);
+  try {
+    const r = await fetch(url, { signal: ac.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(timer); }
+}
+
+async function runPool(items, n, fn) {
+  let i = 0;
+  const workers = Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) {
+      const item = items[i++];
+      try { await fn(item); } catch (e) { console.log('[poll] ' + item + ': ' + e.message); }
+    }
+  });
+  await Promise.all(workers);
+}
+
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const cleanImg = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]{4,500}$/.test(u)) ? u : null;
+const cleanText = (s, max) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, max);
+
+// ── Reading the node ────────────────────────────────────────────────────────
+async function listLaunchpadIds() {
+  const ids = new Set();
+  const seen = new Set();
+  let after = null;
+  for (let page = 0; page < 10; page++) {
+    let j;
+    try {
+      j = await getJson(RPC + '/v2/contracts' + (after ? '?after=' + encodeURIComponent(after) : ''));
+    } catch (e) {
+      if (page === 0) throw e; // first page failing is a real error; later pages are best-effort
+      break;
+    }
+    const list = Array.isArray(j.contracts) ? j.contracts : [];
+    let fresh = 0;
+    for (const c of list) {
+      const cid = String(c && c.contract_id || '');
+      if (!cid || seen.has(cid)) continue;
+      seen.add(cid); fresh++;
+      if (c.type === 'Launchpad' && c.is_active !== false && LP_ID_RE.test(cid)) ids.add(cid.toLowerCase());
+    }
+    if (!fresh || !j.next_after || j.next_after === after) break;
+    after = j.next_after;
+  }
+  // belt and braces: launchpad tokens known to the token list
+  try {
+    const t = await getJson(RPC + '/tokens');
+    for (const x of (t.tokens || t.data || [])) {
+      const tid = String(x && x.token_id || '');
+      if (tid.startsWith('lp_')) { const id = tid.slice(3).toLowerCase(); if (LP_ID_RE.test(id)) ids.add(id); }
+    }
+  } catch (e) { /* optional */ }
+  return Array.from(ids);
+}
+
+async function updateXrsPrice() {
+  const d = await getJson(RPC + '/contract/' + XRS_POOL);
+  const sw = d && d.contract && d.contract.state && d.contract.state.Swap;
+  if (!sw) throw new Error('xrs pool state missing');
+  let xrsRaw, usdcRaw;
+  if (sw.token_a === 'xrs_native') { xrsRaw = num(sw.reserve_a); usdcRaw = num(sw.reserve_b); }
+  else if (sw.token_b === 'xrs_native') { xrsRaw = num(sw.reserve_b); usdcRaw = num(sw.reserve_a); }
+  else throw new Error('xrs pool tokens unexpected');
+  const xrs = xrsRaw / 1e9, usdc = usdcRaw / 1e6; // wXRS 9 decimals, xUSDC 6 decimals
+  if (xrs > 0 && usdc > 0) xrsUsd = usdc / xrs;
+}
+
+// Current slot and average slot duration, from the latest blocks (slot + poh_timestamp in ms)
+async function updateSlot() {
+  const j = await getJson(RPC + '/v2/blocks?limit=20', 10000);
+  const b = (j && (j.data || j.blocks)) || [];
+  if (!b.length) return;
+  const first = b[0], last = b[b.length - 1];
+  slotInfo.slot = num(first.slot);
+  slotInfo.at = Date.now();
+  const ds = num(first.slot) - num(last.slot);
+  const dt = num(first.poh_timestamp) - num(last.poh_timestamp);
+  if (ds > 0 && dt > 0) slotInfo.msPerSlot = dt / ds;
+}
+
+function ageMs(createdSlot) {
+  if (!slotInfo.slot || !slotInfo.msPerSlot || !createdSlot) return null;
+  return Math.max(0, (slotInfo.slot - createdSlot) * slotInfo.msPerSlot + (Date.now() - slotInfo.at));
+}
+
+async function loadToken(id) {
+  const d = await getJson(RPC + '/contract/' + id);
+  const c = d && d.contract;
+  if (!c || c.contract_type !== 'Launchpad' || !c.state || !c.state.Launchpad) return;
+  const st = c.state.Launchpad;
+  let sw = null;
+  if (st.finalized && st.dex_pool_id) {
+    try {
+      const p = await getJson(RPC + '/contract/' + st.dex_pool_id);
+      sw = (p && p.contract && p.contract.state && p.contract.state.Swap) || null;
+    } catch (e) { /* pool not readable this round */ }
+  }
+  ingest(id, c, st, sw);
+}
+
+// ── Metrics ─────────────────────────────────────────────────────────────────
+function ingest(id, c, st, sw) {
+  const now = Date.now();
+  const rec = tokens.get(id) || { id, hist: [], volAcc: 0, lastSnap: 0, last: null, gradAt: null };
+  const total = num(st.total_supply), sale = num(st.sale_supply), remain = num(st.tokens_remaining);
+
+  let mode, px, circ, resX = 0;
+  if (st.finalized && sw) {
+    mode = 'graduated';
+    const tokIsA = sw.token_a === st.token_id;
+    const rt = num(tokIsA ? sw.reserve_a : sw.reserve_b);
+    resX = num(tokIsA ? sw.reserve_b : sw.reserve_a);
+    if (!(rt > 0) || !(resX > 0)) return;
+    px = resX / rt;                    // XRS per token (both 9 decimals)
+    circ = Math.max(0, total - rt);
+  } else {
+    mode = st.finalized ? 'finished' : 'curve';
+    px = (num(st.virtual_xrs_reserve) + num(st.xrs_collected)) / (num(st.virtual_token_reserve) + remain);
+    circ = Math.max(0, sale - remain);
+  }
+  if (!Number.isFinite(px) || px <= 0) return;
+
+  // volume estimate between two reads: accrued platform fees on the curve, reserve movement in a pool
+  const prev = rec.last;
+  if (prev && prev.mode === mode) {
+    let dv = 0;
+    if (mode === 'curve') {
+      const df = num(st.xeris_fees_accrued) - prev.fee;
+      const dx = Math.abs(num(st.xrs_collected) - prev.xc);
+      dv = Math.max(df > 0 ? df / PLATFORM_FEE : 0, dx);
+    } else if (mode === 'graduated') {
+      dv = Math.abs(resX - prev.resX);
+    }
+    if (Number.isFinite(dv) && dv > 0) rec.volAcc += dv / 1e9;
+  }
+  if (prev && prev.mode === 'curve' && mode === 'graduated' && !rec.gradAt) rec.gradAt = now;
+
+  rec.last = { mode, fee: num(st.xeris_fees_accrued), xc: num(st.xrs_collected), resX, tc: num(st.trade_count), px };
+  rec.m = {
+    px, circ, total, mode,
+    sym: cleanText(st.symbol, 16), name: cleanText(st.name || st.symbol, 60),
+    img: cleanImg(st.image_url), desc: cleanText(st.description, 500),
+    creator: cleanText(st.creator, 60), created_slot: num(st.created_slot || c.created_slot),
+    progress: mode === 'curve' ? Math.min(100, num(st.xrs_collected) / Math.max(1, num(st.target_liquidity_xrs)) * 100) : 100,
+    collected: num(st.xrs_collected) / 1e9, target: num(st.target_liquidity_xrs) / 1e9,
+    vesting: !!st.vesting_enabled, vestMax: num(st.vesting_max_sell_pct),
+    pool: st.dex_pool_id ? cleanText(st.dex_pool_id, 80) : null,
+  };
+  tokens.set(id, rec);
+
+  if (xrsUsd > 0 && now - rec.lastSnap >= SNAP_MS) {
+    const snap = { id, t: now, px, usd: px * xrsUsd, mc: total / 1e9 * px * xrsUsd, tc: rec.last.tc, vol: rec.volAcc, st: mode };
+    rec.hist.push(snap);
+    rec.volAcc = 0;
+    rec.lastSnap = now;
+    const cut = now - KEEP_MS;
+    while (rec.hist.length && rec.hist[0].t < cut) rec.hist.shift();
+    if (db) db.collection('snaps').insertOne(Object.assign({ d: new Date(now) }, snap)).catch((e) => console.log('[db] save failed: ' + e.message));
+  }
+}
+
+function windowChange(rec, ms, now, curUsd) {
+  const h = rec.hist;
+  if (!h.length || !(curUsd > 0)) return null;
+  const cut = now - ms;
+  let ref = null;
+  for (let i = 0; i < h.length; i++) if (h[i].t >= cut) { ref = h[i]; break; }
+  if (!ref) ref = h[h.length - 1];
+  if (!(ref.usd > 0) || now - ref.t < 120000) return null;
+  return { pct: (curUsd / ref.usd - 1) * 100, tc: ref.tc };
+}
+
+function volSince(rec, from) {
+  let v = rec.volAcc;
+  for (const p of rec.hist) if (p.t >= from) v += p.vol || 0;
+  return v;
+}
+
+function scoreGem(t, rec, newest, now, v1) {
+  const reasons = [];
+  let score = 0;
+  if (t.status === 'curve' && t.progress >= GEM.graduatingFrom) {
+    score += 30 + Math.min(20, Math.round(t.progress - GEM.graduatingFrom));
+    reasons.push('graduating');
+  }
+  const isNew = t.age_h != null ? t.age_h <= GEM.newHours : newest.has(t.id);
+  if (isNew) { score += 20; reasons.push('new'); }
+  const active = (t.trades1h != null && t.trades1h >= GEM.buyTrades1h) || v1 >= GEM.buyVol1hXrs;
+  if (active && !(t.chg1h != null && t.chg1h < -10)) { score += 25; reasons.push('buying'); }
+  if (rec.gradAt && now - rec.gradAt <= GEM.freshHours * 3600e3) { score += 25; reasons.push('fresh'); }
+  return { score, reasons };
+}
+
+function view(rec, newest) {
+  const m = rec.m, now = Date.now();
+  const usd = m.px * xrsUsd;
+  const c1 = windowChange(rec, 3600e3, now, usd);
+  const c6 = windowChange(rec, 6 * 3600e3, now, usd);
+  const c24 = windowChange(rec, 24 * 3600e3, now, usd);
+  const age = ageMs(m.created_slot);
+  const v24x = volSince(rec, now - 86400e3);
+  const out = {
+    id: rec.id, sym: m.sym, name: m.name, img: m.img, status: rec.last.mode,
+    price_xrs: m.px, price_usd: usd,
+    mcap: m.total / 1e9 * m.px * xrsUsd, fdv: m.total / 1e9 * m.px * xrsUsd,
+    vol24: v24x * xrsUsd, vol24_xrs: v24x,
+    chg1h: c1 ? c1.pct : null, chg6h: c6 ? c6.pct : null, chg24h: c24 ? c24.pct : null,
+    age_h: age == null ? null : age / 3600e3,
+    progress: m.progress, trades: rec.last.tc,
+    trades1h: c1 ? Math.max(0, rec.last.tc - c1.tc) : null,
+    created_slot: m.created_slot, vesting: m.vesting,
+  };
+  out.gem = scoreGem(out, rec, newest, now, volSince(rec, now - 3600e3));
+  return out;
+}
+
+function newestSet() {
+  const arr = Array.from(tokens.values()).filter((r) => r.m).sort((a, b) => b.m.created_slot - a.m.created_slot);
+  return new Set(arr.slice(0, 6).map((r) => r.id));
+}
+
+function listView() {
+  const newest = newestSet();
+  return Array.from(tokens.values()).filter((r) => r.m && r.last).map((r) => view(r, newest));
+}
+
+function detailView(id) {
+  const rec = tokens.get(id);
+  if (!rec || !rec.m) return null;
+  const v = view(rec, newestSet());
+  const h = rec.hist;
+  const step = Math.max(1, Math.ceil(h.length / 200));
+  const series = [];
+  for (let i = 0; i < h.length; i += step) series.push([h[i].t, h[i].usd]);
+  if (h.length && (h.length - 1) % step !== 0) series.push([h[h.length - 1].t, h[h.length - 1].usd]);
+  if (xrsUsd > 0) series.push([Date.now(), rec.m.px * xrsUsd]);
+  return Object.assign(v, {
+    desc: rec.m.desc, creator: rec.m.creator, collected: rec.m.collected, target: rec.m.target,
+    vest_max_sell_pct: rec.m.vestMax, pool: rec.m.pool, series,
+  });
+}
+
+// ── Polling loop ────────────────────────────────────────────────────────────
+async function poll() {
+  try {
+    try { await updateXrsPrice(); } catch (e) { console.log('[poll] xrs price: ' + e.message); }
+    try { await updateSlot(); } catch (e) { console.log('[poll] slot: ' + e.message); }
+    const ids = await listLaunchpadIds();
+    await runPool(ids, 8, loadToken);
+    updatedAt = Date.now();
+    console.log('[poll] ok, tokens: ' + tokens.size + ', xrsUsd: ' + xrsUsd.toFixed(6));
+  } catch (e) {
+    console.log('[poll] failed: ' + e.message);
+  }
+}
+
+async function loop() { await poll(); setTimeout(loop, POLL_MS); }
+
+// ── Optional MongoDB history ────────────────────────────────────────────────
+async function initDb() {
+  if (!process.env.MONGO_URL) { console.log('[db] MONGO_URL not set: history kept in memory only'); return; }
+  try {
+    const { MongoClient } = require('mongodb');
+    const client = new MongoClient(process.env.MONGO_URL, { serverSelectionTimeoutMS: 10000 });
+    await client.connect();
+    db = client.db(process.env.MONGO_DB || 'xerisgems');
+    await db.collection('snaps').createIndex({ d: 1 }, { expireAfterSeconds: Math.floor(KEEP_MS / 1000) });
+    await db.collection('snaps').createIndex({ id: 1, t: 1 });
+    const docs = await db.collection('snaps').find({ t: { $gte: Date.now() - KEEP_MS } }).sort({ t: 1 }).toArray();
+    for (const d of docs) {
+      const rec = tokens.get(d.id) || { id: d.id, hist: [], volAcc: 0, lastSnap: 0, last: null, gradAt: null };
+      const prevSt = rec.hist.length ? rec.hist[rec.hist.length - 1].st : null;
+      if (prevSt === 'curve' && d.st === 'graduated' && !rec.gradAt) rec.gradAt = d.t;
+      rec.hist.push({ id: d.id, t: d.t, px: d.px, usd: d.usd, mc: d.mc, tc: d.tc, vol: d.vol, st: d.st });
+      rec.lastSnap = d.t;
+      tokens.set(d.id, rec);
+    }
+    console.log('[db] connected, restored ' + docs.length + ' history points');
+  } catch (e) {
+    db = null;
+    console.log('[db] unavailable, using memory only: ' + e.message);
+  }
+}
+
+// ── HTTP server ─────────────────────────────────────────────────────────────
+const PUB = path.join(__dirname, 'public');
+const STATIC = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/index.html': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
+  '/style.css': ['style.css', 'text/css; charset=utf-8'],
+};
+const files = {};
+for (const k of Object.keys(STATIC)) {
+  try { files[k] = fs.readFileSync(path.join(PUB, STATIC[k][0])); } catch (e) { console.log('[static] missing ' + STATIC[k][0]); }
+}
+
+const SEC = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+};
+
+const hits = new Map();
+function limited(ip) {
+  const now = Date.now();
+  const e = hits.get(ip) || { n: 0, t: now };
+  if (now - e.t > 60000) { e.n = 0; e.t = now; }
+  e.n++; hits.set(ip, e);
+  return e.n > 120;
+}
+setInterval(() => { const now = Date.now(); for (const [k, e] of hits) if (now - e.t > 120000) hits.delete(k); }, 60000).unref();
+
+function sendJson(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=10' }, SEC));
+  res.end(body);
+}
+
+const server = http.createServer((req, res) => {
+  let url;
+  try { url = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end(); }
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
+  const p = url.pathname;
+
+  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt });
+
+  if (p.startsWith('/api/')) {
+    const ip = ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?';
+    if (limited(ip)) return sendJson(res, 429, { error: 'rate limited' });
+    if (p === '/api/tokens') {
+      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, tokens: listView() });
+    }
+    if (p.startsWith('/api/token/')) {
+      const id = decodeURIComponent(p.slice('/api/token/'.length)).toLowerCase();
+      if (!LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
+      const d = detailView(id);
+      return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not found' });
+    }
+    return sendJson(res, 404, { error: 'not found' });
+  }
+
+  const f = STATIC[p];
+  if (f && files[p]) {
+    res.writeHead(200, Object.assign({ 'Content-Type': f[1], 'Cache-Control': 'public, max-age=300' }, SEC));
+    return res.end(files[p]);
+  }
+  res.writeHead(404, SEC);
+  res.end('Not found');
+});
+
+process.on('unhandledRejection', (e) => console.log('[unhandled] ' + (e && e.message)));
+
+(async () => {
+  server.listen(PORT, () => console.log('[server] listening on ' + PORT));
+  await initDb();
+  loop();
+})();

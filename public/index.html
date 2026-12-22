@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Xeris Gem Screener</title>
+<meta name="description" content="Live Xeris launchpad token screener with a Gem Finder.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">&#9889;</span><span id="site">Xeris Gem Screener</span></div>
+  <div class="xrs" id="xrs"></div>
+</header>
+<div class="searchrow"><input id="q" type="search" placeholder="Search name, symbol or contract address" autocomplete="off" maxlength="80"></div>
+<nav class="tabs" id="tabs"></nav>
+<p class="hint" id="hint"></p>
+<main id="list"></main>
+<footer class="foot">
+  <p>Data is read live from Xeris mainnet. Volume and price changes are estimated from this site's own snapshots, so they fill in over the first hours. Gem scores are a screening aid, not advice. New tokens can lose all value: do your own research.</p>
+  <p id="upd"></p>
+</footer>
+<div id="modal" class="modal" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>
