@@ -20,7 +20,7 @@ const toks = {
 let reqs = 0;
 function state(t) {
   return { Launchpad: {
-    created_slot: t.created_slot, creator: 'CreatorAddr' + t.sym, creator_reward_bps: 100, creator_rewards_accrued: 0, description: 'Mock token ' + t.name + ' <script>alert(1)</script>',
+    created_slot: t.created_slot, creator: 'CreatorAddr' + t.sym, creator_reward_bps: 100, creator_rewards_accrued: 0, description: 'Mock token ' + t.name + ' <script>alert(1)</script>' + t.name + ' <script>alert(1)</script>',
     dex_liquidity_supply: 4e17, dex_pool_id: t.dex_pool_id, finalized: t.finalized, image_url: t.sym === 'LFG' ? 'https://example.com/lfg.png' : 'javascript:alert(1)',
     name: t.name, sale_supply: 6e17, symbol: t.sym, target_liquidity_xrs: 2e15, token_id: 'lp_' + t.id,
     tokens_remaining: 6e17 - t.xrs_collected * 100, total_supply: 1e18, trade_count: t.trade_count,

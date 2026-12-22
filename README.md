@@ -11,6 +11,7 @@ Live screener for Xeris launchpad tokens, with a Gem Finder tab. Plain Node (no 
 ## Environment variables (all optional)
 | Name | Default | Purpose |
 |---|---|---|
+| `ADMIN_KEY` | none | Turns on the `/admin` page for approving token socials. Use a long random value. Without it, no one can approve or set links. |
 | `MONGO_URL` | none | Saves history so it survives redeploys. Without it, history is in memory and resets on restart. |
 | `MONGO_DB` | `xerisgems` | Database name. |
 | `XERIS_RPC` | `https://mainnetrpc.xerisweb.com` | Node URL. |

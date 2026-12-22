@@ -5,6 +5,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 // ── Config (all optional) ───────────────────────────────────────────────────
 const RPC = (process.env.XERIS_RPC || 'https://mainnetrpc.xerisweb.com').replace(/\/+$/, '');
@@ -236,6 +237,75 @@ function scoreGem(t, rec, newest, now, v1) {
   return { score, reasons };
 }
 
+
+// ── Token socials (website / X / Telegram) ─────────────────────────────────
+// Links come from (1) links found in the token description, (2) admin-approved overrides.
+// Anyone can suggest links, but nothing is shown until the admin approves it.
+const ADMIN_KEY = process.env.ADMIN_KEY || '';
+const socials = new Map();    // id -> { website, x, telegram }
+const pendingSoc = new Map(); // id -> { id, website, x, telegram, t }
+const SOC_KINDS = ['website', 'x', 'telegram'];
+const X_HOSTS = ['x.com', 'twitter.com', 'mobile.twitter.com'];
+const TG_HOSTS = ['t.me', 'telegram.me'];
+
+function cleanLink(kind, raw) {
+  if (raw == null) return null;
+  let v = String(raw).trim();
+  if (!v || v.length > 200) return null;
+  if (kind === 'x' || kind === 'telegram') {
+    const handle = v.replace(/^@/, '');
+    if (/^[A-Za-z0-9_]{3,32}$/.test(handle)) v = (kind === 'x' ? 'https://x.com/' : 'https://t.me/') + handle;
+  }
+  if (!/^https?:\/\//i.test(v)) v = 'https://' + v;
+  let u;
+  try { u = new URL(v); } catch (e) { return null; }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  u.protocol = 'https:';
+  if (u.username || u.password) return null;
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  if (!/^[a-z0-9.-]+\.[a-z0-9-]{2,}$/.test(host)) return null;
+  if (kind === 'x' && !X_HOSTS.includes(host)) return null;
+  if (kind === 'telegram' && !TG_HOSTS.includes(host)) return null;
+  if (kind === 'website' && (X_HOSTS.includes(host) || TG_HOSTS.includes(host))) return null;
+  return u.href.length <= 200 ? u.href : null;
+}
+
+function linksFromDesc(desc) {
+  const out = {};
+  if (!desc) return out;
+  const urls = String(desc).match(/https?:\/\/[^\s<>"')]+|(?:x\.com|twitter\.com|t\.me)\/[^\s<>"')]+/gi) || [];
+  for (const u of urls.slice(0, 10)) {
+    for (const k of ['x', 'telegram', 'website']) {
+      if (out[k]) continue;
+      const c = cleanLink(k, u);
+      if (c) { out[k] = c; break; }
+    }
+  }
+  return out;
+}
+
+function linksFor(rec) {
+  if (!rec.m._al) rec.m._al = linksFromDesc(rec.m.desc);
+  return Object.assign({}, rec.m._al, socials.get(rec.id) || {});
+}
+
+async function dbSaveSocial(id) {
+  if (!db) return;
+  try {
+    const v = socials.get(id);
+    if (v && Object.keys(v).length) await db.collection('socials').updateOne({ id }, { $set: Object.assign({ id }, v, { u: Date.now() }) }, { upsert: true });
+    else await db.collection('socials').deleteOne({ id });
+  } catch (e) { console.log('[db] social save: ' + e.message); }
+}
+async function dbSavePending(id) {
+  if (!db) return;
+  try {
+    const v = pendingSoc.get(id);
+    if (v) await db.collection('social_requests').updateOne({ id }, { $set: v }, { upsert: true });
+    else await db.collection('social_requests').deleteOne({ id });
+  } catch (e) { console.log('[db] pending save: ' + e.message); }
+}
+
 function view(rec, newest) {
   const m = rec.m, now = Date.now();
   const usd = m.px * xrsUsd;
@@ -254,6 +324,7 @@ function view(rec, newest) {
     progress: m.progress, trades: rec.last.tc,
     trades1h: c1 ? Math.max(0, rec.last.tc - c1.tc) : null,
     created_slot: m.created_slot, vesting: m.vesting, liq: m.liq * xrsUsd,
+    links: linksFor(rec),
   };
   out.gem = scoreGem(out, rec, newest, now, volSince(rec, now - 3600e3));
   return out;
@@ -353,7 +424,19 @@ async function initDb() {
       rec.lastSnap = d.t;
       tokens.set(d.id, rec);
     }
-    console.log('[db] connected, restored ' + docs.length + ' history points');
+    try {
+      for (const d of await db.collection('socials').find({}).toArray()) {
+        const v = {};
+        for (const k of SOC_KINDS) { const c = cleanLink(k, d[k]); if (c) v[k] = c; }
+        if (/^[a-z0-9]+-[a-z0-9]+$/i.test(String(d.id))) socials.set(String(d.id).toLowerCase(), v);
+      }
+      for (const d of await db.collection('social_requests').find({}).limit(500).toArray()) {
+        const v = { id: String(d.id).toLowerCase(), t: Number(d.t) || Date.now() };
+        for (const k of SOC_KINDS) { const c = cleanLink(k, d[k]); if (c) v[k] = c; }
+        pendingSoc.set(v.id, v);
+      }
+    } catch (e) { console.log('[db] socials load: ' + e.message); }
+    console.log('[db] connected, restored ' + docs.length + ' history points, ' + socials.size + ' social entries');
   } catch (e) {
     db = null;
     console.log('[db] unavailable, using memory only: ' + e.message);
@@ -367,6 +450,8 @@ const STATIC = {
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/admin': ['admin.html', 'text/html; charset=utf-8'],
+  '/admin.js': ['admin.js', 'application/javascript; charset=utf-8'],
 };
 const files = {};
 for (const k of Object.keys(STATIC)) {
@@ -390,17 +475,134 @@ function limited(ip) {
 }
 setInterval(() => { const now = Date.now(); for (const [k, e] of hits) if (now - e.t > 120000) hits.delete(k); }, 60000).unref();
 
-function sendJson(res, code, obj) {
+function sendJson(res, code, obj, noStore) {
   const body = JSON.stringify(obj);
-  res.writeHead(code, Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=10' }, SEC));
+  res.writeHead(code, Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': noStore ? 'no-store' : 'public, max-age=10' }, SEC));
   res.end(body);
+}
+
+
+function getIp(req) { return ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?'; }
+
+function readJson(req, res, max, cb) {
+  let n = 0, done = false;
+  const chunks = [];
+  req.on('data', (c) => {
+    if (done) return;
+    n += c.length;
+    if (n > max) { done = true; sendJson(res, 413, { error: 'too large' }, true); req.destroy(); return; }
+    chunks.push(c);
+  });
+  req.on('end', () => {
+    if (done) return; done = true;
+    let o;
+    try { o = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch (e) { return sendJson(res, 400, { error: 'bad json' }, true); }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return sendJson(res, 400, { error: 'bad json' }, true);
+    cb(o);
+  });
+  req.on('error', () => { done = true; });
+}
+
+const submitHits = new Map(); // ip -> [timestamps]
+const adminFails = new Map(); // ip -> [timestamps]
+function recent(map, ip, windowMs) {
+  const now = Date.now();
+  const arr = (map.get(ip) || []).filter((t) => now - t < windowMs);
+  map.set(ip, arr);
+  return arr;
+}
+setInterval(() => { for (const m of [submitHits, adminFails]) for (const [k, a] of m) if (!a.some((t) => Date.now() - t < 3600e3)) m.delete(k); }, 600e3).unref();
+
+function isAdmin(req) {
+  if (!ADMIN_KEY) return false;
+  const given = String(req.headers['x-admin-key'] || '');
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(ADMIN_KEY).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function pickLinks(body, strict) {
+  const out = {};
+  for (const k of SOC_KINDS) {
+    const raw = body[k];
+    if (raw == null || String(raw).trim() === '') continue;
+    const c = cleanLink(k, raw);
+    if (!c) return { error: 'Invalid ' + (k === 'x' ? 'X' : k === 'telegram' ? 'Telegram' : 'website') + ' link' };
+    out[k] = c;
+  }
+  return { links: out };
+}
+
+function tokenInfo(id) {
+  const rec = tokens.get(id);
+  return rec && rec.m ? { id, sym: rec.m.sym, name: rec.m.name, creator: rec.m.creator, links: linksFor(rec) } : { id, sym: '?', name: '', creator: '', links: {} };
+}
+
+function handlePost(req, res, p) {
+  const ip = getIp(req);
+  if (limited(ip)) return sendJson(res, 429, { error: 'rate limited' }, true);
+  const ct = String(req.headers['content-type'] || '');
+  if (!ct.toLowerCase().startsWith('application/json')) return sendJson(res, 415, { error: 'json only' }, true);
+
+  if (p === '/api/socials/submit') {
+    if (recent(submitHits, ip, 3600e3).length >= 6) return sendJson(res, 429, { error: 'Too many submissions. Try again later.' }, true);
+    return readJson(req, res, 2048, (b) => {
+      const id = String(b.id || '').toLowerCase();
+      if (!LP_ID_RE.test(id) || !tokens.get(id) || !tokens.get(id).m) return sendJson(res, 404, { error: 'Unknown token' }, true);
+      const r = pickLinks(b);
+      if (r.error) return sendJson(res, 400, { error: r.error }, true);
+      if (!Object.keys(r.links).length) return sendJson(res, 400, { error: 'Add at least one link' }, true);
+      if (pendingSoc.size >= 300 && !pendingSoc.has(id)) return sendJson(res, 503, { error: 'Review queue is full. Try later.' }, true);
+      submitHits.get(ip).push(Date.now());
+      const entry = Object.assign({ id, t: Date.now() }, r.links);
+      pendingSoc.set(id, entry);
+      dbSavePending(id);
+      return sendJson(res, 200, { ok: true }, true);
+    });
+  }
+
+  // admin routes
+  if (!ADMIN_KEY) return sendJson(res, 404, { error: 'not found' }, true);
+  if (recent(adminFails, ip, 600e3).length >= 10) return sendJson(res, 429, { error: 'Too many attempts' }, true);
+  if (!isAdmin(req)) { adminFails.get(ip).push(Date.now()); return sendJson(res, 401, { error: 'Wrong key' }, true); }
+
+  if (p === '/api/admin/list') {
+    return readJson(req, res, 512, () => {
+      const pending = Array.from(pendingSoc.values()).sort((a, b) => b.t - a.t).map((e) => Object.assign(tokenInfo(e.id), { proposed: { website: e.website, x: e.x, telegram: e.telegram }, t: e.t }));
+      const list = Array.from(tokens.values()).filter((r) => r.m).sort((a, b) => b.m.created_slot - a.m.created_slot).map((r) => Object.assign(tokenInfo(r.id), { override: socials.get(r.id) || null }));
+      return sendJson(res, 200, { pending, tokens: list }, true);
+    });
+  }
+  if (p === '/api/admin/set' || p === '/api/admin/approve' || p === '/api/admin/reject') {
+    return readJson(req, res, 2048, (b) => {
+      const id = String(b.id || '').toLowerCase();
+      if (!LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' }, true);
+      if (p === '/api/admin/reject') { pendingSoc.delete(id); dbSavePending(id); return sendJson(res, 200, { ok: true }, true); }
+      if (p === '/api/admin/approve') {
+        const e = pendingSoc.get(id);
+        if (!e) return sendJson(res, 404, { error: 'nothing pending' }, true);
+        const cur = Object.assign({}, socials.get(id) || {});
+        for (const k of SOC_KINDS) if (e[k]) cur[k] = e[k];
+        socials.set(id, cur); pendingSoc.delete(id);
+        dbSaveSocial(id); dbSavePending(id);
+        return sendJson(res, 200, { ok: true, links: cur }, true);
+      }
+      const r = pickLinks(b);
+      if (r.error) return sendJson(res, 400, { error: r.error }, true);
+      if (Object.keys(r.links).length) socials.set(id, r.links); else socials.delete(id);
+      dbSaveSocial(id);
+      return sendJson(res, 200, { ok: true, links: r.links }, true);
+    });
+  }
+  return sendJson(res, 404, { error: 'not found' }, true);
 }
 
 const server = http.createServer((req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end(); }
-  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
   const p = url.pathname;
+  if (req.method === 'POST' && (p === '/api/socials/submit' || p.startsWith('/api/admin/'))) return handlePost(req, res, p);
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
 
   if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt });
 

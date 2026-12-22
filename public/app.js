@@ -80,12 +80,70 @@ function chips(t, withRisk) {
   return c.childNodes.length ? c : null;
 }
 
+
+// ── Social icons ────────────────────────────────────────────────────────────
+const SOC_ICONS = {
+  x: ['M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z', true],
+  telegram: ['M21.9 4.3L2.7 11.7c-1.3.5-1.3 1.3-.2 1.6l4.9 1.5 1.9 5.8c.2.6.1.8.7.8.5 0 .7-.2 1-.5l2.4-2.3 5 3.7c.9.5 1.6.2 1.8-.9l3.3-15.6c.3-1.4-.5-2-1.6-1.5z', true],
+  website: ['M12 2a10 10 0 100 20 10 10 0 000-20zm0 0c2.8 2.7 4 6.2 4 10s-1.2 7.3-4 10c-2.8-2.7-4-6.2-4-10s1.2-7.3 4-10zM2 12h20', false],
+};
+const SOC_NAMES = { x: 'X (Twitter)', telegram: 'Telegram', website: 'Website' };
+function socIcon(kind) {
+  const [d, fill] = SOC_ICONS[kind];
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '16'); svg.setAttribute('height', '16');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', d);
+  if (fill) path.setAttribute('fill', 'currentColor');
+  else { path.setAttribute('fill', 'none'); path.setAttribute('stroke', 'currentColor'); path.setAttribute('stroke-width', '1.8'); path.setAttribute('stroke-linejoin', 'round'); }
+  svg.appendChild(path);
+  return svg;
+}
+function socLinks(links) {
+  if (!links) return null;
+  const box = h('span', { class: 'socs' });
+  ['website', 'x', 'telegram'].forEach((k) => {
+    const u = links[k];
+    if (typeof u !== 'string' || !/^https:\/\//.test(u)) return;
+    const a = h('a', { class: 'soc', href: u, target: '_blank', rel: 'noopener noreferrer nofollow', 'aria-label': SOC_NAMES[k], title: SOC_NAMES[k] });
+    a.appendChild(socIcon(k));
+    a.addEventListener('click', (e) => e.stopPropagation());
+    a.addEventListener('keydown', (e) => e.stopPropagation());
+    box.appendChild(a);
+  });
+  return box.childNodes.length ? box : null;
+}
+
+function socialForm(t) {
+  const wrap = h('div', { class: 'socform' });
+  const btn = h('button', { class: 'btn ghost', type: 'button' }, 'Add or update socials');
+  btn.addEventListener('click', () => {
+    btn.remove();
+    const mk = (ph) => h('input', { type: 'text', placeholder: ph, maxlength: '200', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+    const web = mk('Website, e.g. https://mytoken.com'), x = mk('X, e.g. https://x.com/mytoken or @mytoken'), tg = mk('Telegram, e.g. https://t.me/mytoken');
+    const msg = h('div', { class: 'desc' }, 'Links are reviewed before they appear on the site.');
+    const send = h('button', { class: 'btn', type: 'button' }, 'Submit for review');
+    send.addEventListener('click', async () => {
+      send.disabled = true; msg.textContent = 'Sending…';
+      try {
+        const r = await fetch('/api/socials/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: t.id, website: web.value, x: x.value, telegram: tg.value }) });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok) { msg.textContent = 'Sent. Your links will show after review.'; [web, x, tg].forEach((i) => { i.value = ''; }); }
+        else { msg.textContent = j.error || 'Could not send. Try again.'; send.disabled = false; }
+      } catch (e) { msg.textContent = 'Network error. Try again.'; send.disabled = false; }
+    });
+    wrap.appendChild(web); wrap.appendChild(x); wrap.appendChild(tg); wrap.appendChild(send); wrap.appendChild(msg);
+  });
+  wrap.appendChild(btn);
+  return wrap;
+}
+
 function row(t) {
   const el = h('div', { class: 'row', role: 'button', tabindex: '0' });
   el.appendChild(h('div', { class: 'head' },
     h('div', { class: 'who' }, avatar(t),
       h('div', { class: 'nm' },
-        h('div', { class: 'sym' }, t.sym, h('span', { class: 'tag ' + t.status }, STATUS[t.status] || t.status)),
+        h('div', { class: 'sym' }, t.sym, socLinks(t.links), h('span', { class: 'tag ' + t.status }, STATUS[t.status] || t.status)),
         h('div', { class: 'sub' }, t.name))),
     h('div', { class: 'age' }, fmtAge(t.age_h))));
   el.appendChild(h('div', { class: 'stats' },
@@ -291,7 +349,7 @@ async function openDetail(id) {
   if (openId !== id) return;
   const sheet = h('div', { class: 'sheet' });
   sheet.appendChild(closeBtn());
-  sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('h2', null, t.sym), h('div', { class: 'sub' }, t.name))));
+  sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links)), h('div', { class: 'sub' }, t.name))));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
   sheet.appendChild(chartBox(t.id, t.candles, t.tf || '5m', t.mc_per_usd, t.since));
@@ -314,6 +372,7 @@ async function openDetail(id) {
     sheet.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn', href: state.bot, target: '_blank', rel: 'noopener noreferrer' }, 'Open trading bot')));
     sheet.appendChild(h('div', { class: 'desc' }, 'In the bot, paste the contract address above to trade this token.'));
   }
+  sheet.appendChild(socialForm(t));
   m.textContent = ''; m.appendChild(sheet);
 }
 function closeBtn() { return h('button', { class: 'x', type: 'button', 'aria-label': 'Close', on: { click: closeDetail } }, '×'); }
