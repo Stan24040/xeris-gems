@@ -58,7 +58,17 @@ function fmtAge(hrs) {
   if (hrs < 48) { const m = Math.round((hrs % 1) * 60); return Math.floor(hrs) + 'h' + (m ? ' ' + m + 'm' : ''); }
   return Math.floor(hrs / 24) + 'd';
 }
-const safeImg = (u) => typeof u === 'string' && (/^https:\/\//.test(u) || u === '/xrs.png');
+const LOCAL_IMG = /^\/img\/[a-z0-9_-]{3,100}-(?:banner|logo)-\d{10,14}$/i;
+const safeImg = (u) => typeof u === 'string' && (/^https:\/\//.test(u) || u === '/xrs.png' || LOCAL_IMG.test(u));
+
+function bannerEl(u) {
+  if (!(/^https:\/\//.test(u || '') || LOCAL_IMG.test(u || ''))) return document.createComment('');
+  const d = h('div', { class: 'banner' });
+  const im = h('img', { src: u, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
+  im.addEventListener('error', () => d.remove());
+  d.appendChild(im);
+  return d;
+}
 
 function avatar(t) {
   const a = h('div', { class: 'av' });
@@ -351,6 +361,7 @@ async function openDetail(id) {
   if (openId !== id) return;
   const sheet = h('div', { class: 'sheet' });
   sheet.appendChild(closeBtn());
+  sheet.appendChild(bannerEl(t.banner));
   sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links)), h('div', { class: 'sub' }, t.name))));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
@@ -453,6 +464,7 @@ async function openXrs() {
   if (openId !== 'xrs') return;
   const sheet = h('div', { class: 'sheet' });
   sheet.appendChild(closeBtn());
+  sheet.appendChild(bannerEl(t.banner));
   sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: 'XRS', img: '/xrs.png' }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, 'XRS'), socLinks(t.links)), h('div', { class: 'sub' }, 'Xeris · native coin'))));
   sheet.appendChild(h('div', { class: 'big' }, '$' + (t.price_usd >= 1 ? t.price_usd.toFixed(2) : t.price_usd.toPrecision(4))));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));

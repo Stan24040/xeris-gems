@@ -54,7 +54,15 @@ async function runPool(items, n, fn) {
 }
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-const cleanImg = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]{4,500}$/.test(u)) ? u : null;
+const cleanImg = (u) => (typeof u === 'string' && (/^https:\/\/[^\s"'<>]{4,500}$/.test(u) || /^\/img\/[a-z0-9_-]{3,100}-(?:banner|logo)-\d{10,14}$/i.test(u))) ? u : null;
+// Pictures uploaded from the admin page (already resized in the browser). key -> { ct, buf }
+const uploads = new Map();
+function imgType(b) {
+  if (b.length > 12 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 12 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
 const cleanText = (s, max) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, max);
 
 // ── Reading the node ────────────────────────────────────────────────────────
@@ -201,7 +209,7 @@ function xrsView(tfKey) {
     tf, candles: xc, mc_candles: mcSupply ? xc.map((c) => [c[0], c[1] * mcSupply, c[2] * mcSupply, c[3] * mcSupply, c[4] * mcSupply, c[5]]) : [], since: ser[0][0],
     liq: xrsNode.pool && xrsNode.pool.tvl > 0 ? xrsNode.pool.tvl : (xrsRec.pool ? xrsRec.pool.usdc * 2 : null),
     vol24: xrsNode.pool ? xrsNode.pool.vol24 : vol, vol_src: xrsNode.pool ? 'node' : 'est',
-    mining: xrsNode.mining, links: xrsLinks(),
+    mining: xrsNode.mining, links: xrsLinks(), banner: (overrides.get('xrs') || {}).banner || null,
     pool: XRS_POOL, net: xrsNet.v,
     supply: sup ? { total: sup.total, circ: sup.circ || null, src: sup.src } : null,
     mcap: mcSupply ? mcSupply * xrsUsd : null,
@@ -421,6 +429,7 @@ function applyOverride(rec) {
   if (o.name) rec.m.name = o.name;
   if (o.desc) rec.m.desc = o.desc;
   if (o.img) rec.m.img = o.img;
+  rec.m.banner = o.banner || null;
   rec.m._al = null;
 }
 async function dbSaveOverride(id) {
@@ -621,7 +630,7 @@ async function detailView(id, tfKey) {
     other_launches: otherLaunches(rec),
   };
   return Object.assign(v, {
-    desc: m.desc, creator: m.creator, collected: m.collected, target: m.target,
+    desc: m.desc, banner: m.banner || null, creator: m.creator, collected: m.collected, target: m.target,
     vest_max_sell_pct: m.vestMax, pool: m.pool,
     tf, candles: buildCandles(rec, tf, false), mc_candles: buildCandles(rec, tf, true),
     since: (() => { const x = Math.min(rec.pts && rec.pts.length ? rec.pts[0][0] : Infinity, rec.hist[0] ? rec.hist[0].t : Infinity); return Number.isFinite(x) ? x : null; })(),
@@ -674,6 +683,11 @@ async function initDb() {
       for (const d of xd) { xrsRec.hist.push({ t: d.t, usd: d.usd, cum: d.cum }); xrsRec.lastSnap = d.t; }
     } catch (e) { console.log('[db] xrs load: ' + e.message); }
     try {
+      for (const d of await db.collection('images').find({}).toArray()) {
+        if (d && typeof d._id === 'string' && d.data) { const buf = Buffer.from(d.data.buffer || d.data); const ct = imgType(buf); if (ct) uploads.set(d._id, { ct, buf }); }
+      }
+    } catch (e) { console.log('[db] images load: ' + e.message); }
+    try {
       for (const d of await db.collection('overrides').find({}).toArray()) {
         if (!d || typeof d._id !== 'string') continue;
         const o = {};
@@ -681,6 +695,7 @@ async function initDb() {
         if (d.sym) o.sym = cleanText(d.sym, 16);
         if (d.desc) o.desc = cleanText(d.desc, 500);
         if (d.img && cleanImg(d.img)) o.img = d.img;
+        if (d.banner && cleanImg(d.banner)) o.banner = d.banner;
         if (Object.keys(o).length) overrides.set(d._id, o);
       }
     } catch (e) { console.log('[db] overrides load: ' + e.message); }
@@ -804,7 +819,7 @@ function pickLinks(body, strict) {
 
 function tokenInfo(id) {
   const rec = tokens.get(id);
-  return rec && rec.m ? { id, sym: rec.m.sym, name: rec.m.name, desc: rec.m.desc, img: rec.m.img, edited: overrides.has(id), creator: rec.m.creator, links: linksFor(rec) } : { id, sym: '?', name: '', creator: '', links: {} };
+  return rec && rec.m ? { id, sym: rec.m.sym, name: rec.m.name, desc: rec.m.desc, img: rec.m.img, edited: overrides.has(id), banner: rec.m.banner || null, creator: rec.m.creator, links: linksFor(rec) } : { id, sym: '?', name: '', creator: '', links: {} };
 }
 
 function handlePost(req, res, p) {
@@ -839,7 +854,33 @@ function handlePost(req, res, p) {
     return readJson(req, res, 512, () => {
       const pending = Array.from(pendingSoc.values()).sort((a, b) => b.t - a.t).map((e) => Object.assign(tokenInfo(e.id), { proposed: { website: e.website, x: e.x, telegram: e.telegram }, t: e.t }));
       const list = Array.from(tokens.values()).filter((r) => r.m).sort((a, b) => b.m.created_slot - a.m.created_slot).map((r) => Object.assign(tokenInfo(r.id), { override: socials.get(r.id) || null }));
-      return sendJson(res, 200, { pending, tokens: list, coins: [{ id: 'xrs', sym: 'XRS', links: xrsLinks() }] }, true);
+      return sendJson(res, 200, { pending, tokens: list, coins: [{ id: 'xrs', sym: 'XRS', links: xrsLinks(), banner: (overrides.get('xrs') || {}).banner || null }] }, true);
+    });
+  }
+  if (p === '/api/admin/upload') {
+    return readJson(req, res, 900 * 1024, (b) => {
+      const id = String(b.id || '').toLowerCase();
+      const kind = b.kind === 'logo' ? 'logo' : 'banner';
+      const rec = tokens.get(id);
+      if (id === 'xrs' ? kind !== 'banner' : (!LP_ID_RE.test(id) || !rec || !rec.m)) return sendJson(res, 404, { error: 'Unknown token' }, true);
+      const raw = String(b.data || '');
+      if (!/^[A-Za-z0-9+\/=]+$/.test(raw)) return sendJson(res, 400, { error: 'bad picture' }, true);
+      const buf = Buffer.from(raw, 'base64');
+      if (buf.length > 600 * 1024) return sendJson(res, 413, { error: 'Picture is too big' }, true);
+      const ct = imgType(buf);
+      if (!ct) return sendJson(res, 400, { error: 'Use a JPG, PNG or WebP picture' }, true);
+      const key = id + '-' + kind + '-' + Date.now();
+      const field = kind === 'logo' ? 'img' : 'banner';
+      const o = Object.assign({}, overrides.get(id) || {});
+      const old = o[field] && String(o[field]).startsWith('/img/') ? String(o[field]).slice(5) : null;
+      o[field] = '/img/' + key;
+      overrides.set(id, o);
+      uploads.set(key, { ct, buf });
+      if (old) { uploads.delete(old); if (db) db.collection('images').deleteOne({ _id: old }).catch(() => {}); }
+      if (db) db.collection('images').updateOne({ _id: key }, { $set: { data: buf, ct, u: Date.now() } }, { upsert: true }).catch((e) => console.log('[db] image save: ' + e.message));
+      if (rec) { if (rec.orig) Object.assign(rec.m, rec.orig); rec.m.banner = null; applyOverride(rec); }
+      dbSaveOverride(id);
+      return sendJson(res, 200, { ok: true, url: o[field] }, true);
     });
   }
   if (p === '/api/admin/override') {
@@ -855,9 +896,12 @@ function handlePost(req, res, p) {
         const desc = cleanText(b.desc, 500).trim(); if (desc) o.desc = desc;
         const raw = String(b.img == null ? '' : b.img).trim();
         if (raw) { const im = cleanImg(raw); if (!im) return sendJson(res, 400, { error: 'Logo must be an https:// image link' }, true); o.img = im; }
+        const rawB = String(b.banner == null ? '' : b.banner).trim();
+        if (rawB) { const bn = cleanImg(rawB); if (!bn) return sendJson(res, 400, { error: 'Banner must be an https:// image link' }, true); o.banner = bn; }
         if (Object.keys(o).length) overrides.set(id, o); else overrides.delete(id);
       }
       if (rec.orig) Object.assign(rec.m, rec.orig);
+      rec.m.banner = null;
       applyOverride(rec);
       dbSaveOverride(id);
       return sendJson(res, 200, { ok: true, token: tokenInfo(id) }, true);
@@ -879,6 +923,13 @@ function handlePost(req, res, p) {
       }
       const r = pickLinks(b);
       if (r.error) return sendJson(res, 400, { error: r.error }, true);
+      if (id === 'xrs') {
+        const rb = String(b.banner == null ? '' : b.banner).trim();
+        const bn = rb ? cleanImg(rb) : null;
+        if (rb && !bn) return sendJson(res, 400, { error: 'Banner must be an https:// image link' }, true);
+        if (bn) overrides.set('xrs', { banner: bn }); else overrides.delete('xrs');
+        dbSaveOverride('xrs');
+      }
       if (Object.keys(r.links).length) socials.set(id, r.links); else socials.delete(id);
       dbSaveSocial(id);
       return sendJson(res, 200, { ok: true, links: r.links }, true);
@@ -917,6 +968,12 @@ const server = http.createServer((req, res) => {
     return sendJson(res, 404, { error: 'not found' });
   }
 
+  if (p.startsWith('/img/')) {
+    const u = uploads.get(p.slice(5));
+    if (!u) { res.writeHead(404, SEC); return res.end('Not found'); }
+    res.writeHead(200, Object.assign({ 'Content-Type': u.ct, 'Cache-Control': 'public, max-age=31536000, immutable' }, SEC));
+    return res.end(u.buf);
+  }
   const f = STATIC[p];
   if (f && files[p]) {
     res.writeHead(200, Object.assign({ 'Content-Type': f[1], 'Cache-Control': 'public, max-age=300' }, SEC));

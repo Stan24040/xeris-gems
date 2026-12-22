@@ -10,6 +10,41 @@
     if (!r.ok) throw new Error(j.error || ('Error ' + r.status));
     return j;
   }
+  // Pick a picture, crop it to the wanted shape in the browser and send it to the site.
+  function uploader(label, w, h, getId, kind, done) {
+    var wrap = el('div', 'acts');
+    var btn = el('button', 'btn ghost', label); btn.type = 'button';
+    var f = el('input'); f.type = 'file'; f.accept = 'image/*'; f.style.display = 'none';
+    btn.onclick = function () { f.click(); };
+    f.onchange = function () {
+      var file = f.files && f.files[0]; f.value = '';
+      if (!file) return;
+      say('Preparing picture...');
+      var rd = new FileReader();
+      rd.onerror = function () { say('Could not read that picture'); };
+      rd.onload = function () {
+        var im = new Image();
+        im.onerror = function () { say('That file is not a picture this browser can open'); };
+        im.onload = async function () {
+          try {
+            var c = document.createElement('canvas'); c.width = w; c.height = h;
+            var g = c.getContext('2d');
+            var sc = Math.max(w / im.width, h / im.height), dw = im.width * sc, dh = im.height * sc;
+            g.fillStyle = '#0b0d12'; g.fillRect(0, 0, w, h);
+            g.drawImage(im, (w - dw) / 2, (h - dh) / 2, dw, dh);
+            var data = '';
+            [0.9, 0.78, 0.65, 0.5].some(function (q) { data = c.toDataURL('image/jpeg', q).split(',')[1] || ''; return data.length < 420 * 1024; });
+            await api('/api/admin/upload', { id: getId(), kind: kind, data: data });
+            say('Picture saved'); done();
+          } catch (e) { say(e.message); }
+        };
+        im.src = rd.result;
+      };
+      rd.readAsDataURL(file);
+    };
+    wrap.appendChild(btn); wrap.appendChild(f);
+    return wrap;
+  }
   function linkLine(label, u) {
     var p = el('p', null, label + ': ');
     if (u && /^https:\/\//.test(u)) { var a = el('a', null, u); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow'; p.appendChild(a); }
@@ -38,45 +73,55 @@
     out.appendChild(el('h2', null, 'Set links directly'));
     var sel = el('select'); var setList = (data.coins || []).concat(data.tokens); setList.forEach(function (t) { var o = el('option', null, t.sym + ' - ' + t.id); o.value = t.id; sel.appendChild(o); });
     out.appendChild(sel);
-    var w = el('input'), x = el('input'), g = el('input');
+    var w = el('input'), x = el('input'), g = el('input'), bx = el('input');
+    bx.placeholder = 'XRS banner image link (https://...)'; bx.maxLength = 500; bx.autocomplete = 'off';
     w.placeholder = 'Website (https://...)'; x.placeholder = 'X (https://x.com/... or @name)'; g.placeholder = 'Telegram (https://t.me/...)';
     [w, x, g].forEach(function (i) { i.maxLength = 200; i.autocomplete = 'off'; });
+    var bxl = el('label', null, 'Banner image link');
+    var bxu = uploader('Upload XRS banner picture (cropped to 1500 x 500)', 1500, 500, function () { return 'xrs'; }, 'banner', function () { load('xrs'); });
     function fill() {
       var t = setList.filter(function (q) { return q.id === sel.value; })[0];
       var l = (t && t.links) || {};
       w.value = l.website || ''; x.value = l.x || ''; g.value = l.telegram || '';
+      bx.value = (t && t.banner) || ''; bxl.style.display = bx.style.display = bxu.style.display = sel.value === 'xrs' ? '' : 'none';
     }
     sel.onchange = fill; fill();
     out.appendChild(el('label', null, 'Website')); out.appendChild(w);
     out.appendChild(el('label', null, 'X')); out.appendChild(x);
     out.appendChild(el('label', null, 'Telegram')); out.appendChild(g);
+    out.appendChild(bxl); out.appendChild(bx);
+    out.appendChild(bxu);
     out.appendChild(el('p', 'desc', 'Saving replaces this token\'s manual links. Leave all empty to remove them (links found in the token description stay).'));
     var save = el('button', 'btn', 'Save'); save.type = 'button';
     save.onclick = async function () {
-      try { await api('/api/admin/set', { id: sel.value, website: w.value, x: x.value, telegram: g.value }); say('Saved'); load(sel.value); } catch (e) { say(e.message); }
+      try { await api('/api/admin/set', { id: sel.value, website: w.value, x: x.value, telegram: g.value, banner: bx.value }); say('Saved'); load(sel.value); } catch (e) { say(e.message); }
     };
     out.appendChild(el('div', 'acts')).appendChild(save);
     out.appendChild(el('h2', null, 'Edit token info'));
     var sel2 = el('select'); data.tokens.forEach(function (t) { var o = el('option', null, t.sym + ' - ' + t.id + (t.edited ? ' (edited)' : '')); o.value = t.id; sel2.appendChild(o); });
     out.appendChild(sel2);
-    var nm = el('input'), sy = el('input'), im = el('input'), ds = el('textarea');
+    var nm = el('input'), sy = el('input'), im = el('input'), bn = el('input'), ds = el('textarea');
+    bn.placeholder = 'Banner image link (https://...)'; bn.maxLength = 500; bn.autocomplete = 'off';
     nm.placeholder = 'Name'; sy.placeholder = 'Ticker'; im.placeholder = 'Logo image link (https://...)'; ds.placeholder = 'Description';
     nm.maxLength = 60; sy.maxLength = 16; im.maxLength = 500; ds.maxLength = 500; ds.rows = 4;
     [nm, sy, im, ds].forEach(function (i) { i.autocomplete = 'off'; });
     function fill2() {
       var t = data.tokens.filter(function (q) { return q.id === sel2.value; })[0] || {};
-      nm.value = t.name || ''; sy.value = t.sym || ''; im.value = t.img || ''; ds.value = t.desc || '';
+      nm.value = t.name || ''; sy.value = t.sym || ''; im.value = t.img || ''; bn.value = t.banner || ''; ds.value = t.desc || '';
     }
     sel2.onchange = fill2; fill2();
     out.appendChild(el('label', null, 'Name')); out.appendChild(nm);
     out.appendChild(el('label', null, 'Ticker')); out.appendChild(sy);
     out.appendChild(el('label', null, 'Logo image link')); out.appendChild(im);
+    out.appendChild(el('label', null, 'Banner image link (wide picture at the top of the token page)')); out.appendChild(bn);
+    out.appendChild(uploader('Upload banner picture (cropped to 1500 x 500)', 1500, 500, function () { return sel2.value; }, 'banner', function () { load(sel2.value); }));
+    out.appendChild(uploader('Upload logo picture (cropped to 256 x 256)', 256, 256, function () { return sel2.value; }, 'logo', function () { load(sel2.value); }));
     out.appendChild(el('label', null, 'Description')); out.appendChild(ds);
     out.appendChild(el('p', 'desc', 'Saving shows your text on the site instead of what is on chain. Empty fields keep the on-chain value. Reset removes all your edits for this token.'));
     var save2 = el('button', 'btn', 'Save info'); save2.type = 'button';
     var reset2 = el('button', 'btn ghost', 'Reset to on-chain'); reset2.type = 'button';
     save2.onclick = async function () {
-      try { await api('/api/admin/override', { id: sel2.value, name: nm.value, sym: sy.value, img: im.value, desc: ds.value }); say('Saved'); load(sel2.value); } catch (e) { say(e.message); }
+      try { await api('/api/admin/override', { id: sel2.value, name: nm.value, sym: sy.value, img: im.value, banner: bn.value, desc: ds.value }); say('Saved'); load(sel2.value); } catch (e) { say(e.message); }
     };
     reset2.onclick = async function () {
       try { await api('/api/admin/override', { id: sel2.value, reset: true }); say('Reset'); load(sel2.value); } catch (e) { say(e.message); }

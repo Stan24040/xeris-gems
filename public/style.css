@@ -18,6 +18,8 @@ main{padding:0 0 24px}
 .row{padding:14px 16px;border-bottom:1px solid var(--line);cursor:pointer}
 .row:active{background:var(--panel)}
 .head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.banner{width:100%;aspect-ratio:3/1;border-radius:14px;overflow:hidden;margin:0 0 12px;background:var(--panel2)}
+.banner img{width:100%;height:100%;object-fit:cover;display:block}
 .who{display:flex;align-items:center;gap:12px;min-width:0}
 .av{width:46px;height:46px;border-radius:12px;background:var(--panel2);display:grid;place-items:center;font-weight:700;color:var(--mut);overflow:hidden;flex:0 0 auto}
 .av img{width:100%;height:100%;object-fit:cover}
