@@ -715,6 +715,7 @@ const STATIC = {
   '/admin': ['admin.html', 'text/html; charset=utf-8'],
   '/admin.js': ['admin.js', 'application/javascript; charset=utf-8'],
   '/logo.png': ['logo.png', 'image/png'],
+  '/xrs.png': ['xrs.png', 'image/png'],
   '/favicon.png': ['favicon.png', 'image/png'],
   '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
 };
