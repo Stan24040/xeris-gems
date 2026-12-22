@@ -27,6 +27,7 @@ const tokens = new Map(); // id -> record
 let xrsUsd = 0;
 let updatedAt = 0;
 let db = null;
+const athMem = new Map(); // id -> { usd, t, mc, mcT, dirty }
 const slotInfo = { slot: null, msPerSlot: null, at: 0 };
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -185,19 +186,34 @@ function ingest(id, c, st, sw) {
     liq: mode === 'graduated' ? resX / 1e9 * 2 : num(st.xrs_collected) / 1e9, // XRS value locked
     sale, dexLiq: num(st.dex_liquidity_supply), tokenId: cleanText(st.token_id, 80),
     crBps: num(st.creator_reward_bps), crAccrued: num(st.creator_rewards_accrued),
+    mcCirc: mode === 'graduated' ? total : circ, // supply used for market cap: sold on the curve, total on the DEX
+    vt: num(st.virtual_token_reserve),
+    curveK: mode === 'graduated' ? 0 : (num(st.virtual_xrs_reserve) + num(st.xrs_collected)) * (num(st.virtual_token_reserve) + remain),
   };
   tokens.set(id, rec);
 
   // dense price points for candle charts: one per poll, kept 7 days
   rec.pts = rec.pts || [];
   if (xrsUsd > 0) {
-    rec.pts.push([now, px * xrsUsd, rec.last.tc]);
+    rec.pts.push([now, px * xrsUsd, rec.last.tc, rec.m.mcCirc]);
     const c24 = now - KEEP_MS;
     while (rec.pts.length && rec.pts[0][0] < c24) rec.pts.shift();
   }
 
+  if (xrsUsd > 0) {
+    const usdNow = px * xrsUsd, mcNow = rec.m.mcCirc / 1e9 * usdNow;
+    const a = athMem.get(id) || { usd: 0, t: 0, mc: 0, mcT: 0, dirty: false };
+    if (usdNow > a.usd) { a.usd = usdNow; a.t = now; a.dirty = true; }
+    if (mcNow > a.mc) { a.mc = mcNow; a.mcT = now; a.dirty = true; }
+    athMem.set(id, a);
+    if (a.dirty && db && now - (a.saved || 0) >= 60000) {
+      a.dirty = false; a.saved = now;
+      db.collection('ath').updateOne({ _id: id }, { $set: { usd: a.usd, t: a.t, mc: a.mc, mcT: a.mcT } }, { upsert: true }).catch((e) => console.log('[db] ath save failed: ' + e.message));
+    }
+  }
+
   if (xrsUsd > 0 && now - rec.lastSnap >= SNAP_MS) {
-    const snap = { id, t: now, px, usd: px * xrsUsd, mc: total / 1e9 * px * xrsUsd, tc: rec.last.tc, vol: rec.volAcc, st: mode };
+    const snap = { id, t: now, px, usd: px * xrsUsd, mc: total / 1e9 * px * xrsUsd, tc: rec.last.tc, vol: rec.volAcc, st: mode, circ: rec.m.mcCirc };
     rec.hist.push(snap);
     rec.volAcc = 0;
     rec.lastSnap = now;
@@ -346,14 +362,30 @@ function listView() {
 const TFS = { '1m': 60e3, '5m': 300e3, '15m': 900e3, '1h': 3600e3, '4h': 4 * 3600e3, '1d': 86400e3 };
 const MAX_CANDLES = 120;
 
-// OHLC candles from recorded prices. Volume = number of trades in the bucket.
-function buildCandles(rec, tf) {
-  const step = TFS[tf];
+// Recorded price points as [t, usd, trades, circulating supply]. Older points were saved without the supply:
+// on the DEX that is the total supply; on the curve it is worked out from the price, since the curve is a
+// constant-product pool (so these older market cap points are an estimate).
+function circAt(rec, usd, circ) {
+  if (typeof circ === 'number' && circ > 0) return circ;
+  const m = rec.m;
+  if (m.mode === 'graduated' || !(m.curveK > 0) || !(xrsUsd > 0) || !(usd > 0)) return m.mcCirc;
+  const y = Math.sqrt(m.curveK / (usd / xrsUsd));
+  const sold = m.sale - (y - m.vt);
+  return Number.isFinite(sold) ? Math.min(m.sale, Math.max(0, sold)) : m.mcCirc;
+}
+function series(rec) {
   const pts = rec.pts || [];
   const firstPt = pts.length ? pts[0][0] : Infinity;
   const src = [];
-  for (const p of rec.hist) if (p.t < firstPt && p.usd > 0) src.push([p.t, p.usd, p.tc]);
-  for (const p of pts) if (p[1] > 0) src.push(p);
+  for (const p of rec.hist) if (p.t < firstPt && p.usd > 0) src.push([p.t, p.usd, p.tc, circAt(rec, p.usd, p.circ)]);
+  for (const p of pts) if (p[1] > 0) src.push([p[0], p[1], p[2], circAt(rec, p[1], p[3])]);
+  return src;
+}
+
+// OHLC candles from recorded prices (or market caps). Volume = number of trades in the bucket.
+function buildCandles(rec, tf, mc) {
+  const step = TFS[tf];
+  const src = series(rec).map((p) => [p[0], mc ? p[1] * p[3] / 1e9 : p[1], p[2]]);
   if (!src.length) return [];
   const map = new Map();
   let prevTc = src[0][2];
@@ -377,6 +409,26 @@ function buildCandles(rec, tf) {
     else if (last != null) out.push([k, last, last, last, last, 0]); // flat candle when nothing was recorded
   }
   return out.slice(-MAX_CANDLES);
+}
+
+// All-time high from everything recorded (kept in the database too), and how far below it the token is now.
+function athOf(rec) {
+  const m = rec.m;
+  const cur = m.px * xrsUsd, curMc = m.mcCirc / 1e9 * cur;
+  const a = Object.assign({ usd: 0, t: 0, mc: 0, mcT: 0 }, athMem.get(rec.id));
+  for (const p of series(rec)) {
+    if (p[1] > a.usd) { a.usd = p[1]; a.t = p[0]; }
+    const mc = p[1] * p[3] / 1e9;
+    if (mc > a.mc) { a.mc = mc; a.mcT = p[0]; }
+  }
+  if (cur > a.usd) { a.usd = cur; a.t = Date.now(); }
+  if (curMc > a.mc) { a.mc = curMc; a.mcT = Date.now(); }
+  if (!(a.usd > 0)) return null;
+  return {
+    price: a.usd, t: a.t, mcap: a.mc, mcap_t: a.mcT,
+    down_pct: (cur / a.usd - 1) * 100,
+    down_mc_pct: a.mc > 0 ? (curMc / a.mc - 1) * 100 : null,
+  };
 }
 
 // Dev (creator wallet) balances, read from the node and cached for a minute.
@@ -439,8 +491,10 @@ async function detailView(id, tfKey) {
   return Object.assign(v, {
     desc: m.desc, creator: m.creator, collected: m.collected, target: m.target,
     vest_max_sell_pct: m.vestMax, pool: m.pool,
-    tf, candles: buildCandles(rec, tf), since: (rec.pts && rec.pts.length) ? rec.pts[0][0] : (rec.hist[0] ? rec.hist[0].t : null),
-    mc_per_usd: m.total / 1e9, // total supply: multiply a price by this for market cap (only used for DEX tokens)
+    tf, candles: buildCandles(rec, tf, false), mc_candles: buildCandles(rec, tf, true),
+    since: (() => { const x = Math.min(rec.pts && rec.pts.length ? rec.pts[0][0] : Infinity, rec.hist[0] ? rec.hist[0].t : Infinity); return Number.isFinite(x) ? x : null; })(),
+    mc_est: m.mode !== 'graduated',
+    ath: athOf(rec),
     info,
   });
 }
@@ -476,10 +530,15 @@ async function initDb() {
       const rec = tokens.get(d.id) || { id: d.id, hist: [], volAcc: 0, lastSnap: 0, last: null, gradAt: null };
       const prevSt = rec.hist.length ? rec.hist[rec.hist.length - 1].st : null;
       if (prevSt === 'curve' && d.st === 'graduated' && !rec.gradAt) rec.gradAt = d.t;
-      rec.hist.push({ id: d.id, t: d.t, px: d.px, usd: d.usd, mc: d.mc, tc: d.tc, vol: d.vol, st: d.st });
+      rec.hist.push({ id: d.id, t: d.t, px: d.px, usd: d.usd, mc: d.mc, tc: d.tc, vol: d.vol, st: d.st, circ: d.circ });
       rec.lastSnap = d.t;
       tokens.set(d.id, rec);
     }
+    try {
+      for (const d of await db.collection('ath').find({}).toArray()) {
+        if (d && typeof d._id === 'string' && d.usd > 0) athMem.set(d._id, { usd: Number(d.usd) || 0, t: Number(d.t) || 0, mc: Number(d.mc) || 0, mcT: Number(d.mcT) || 0, dirty: false, saved: Date.now() });
+      }
+    } catch (e) { console.log('[db] ath load: ' + e.message); }
     try {
       for (const d of await db.collection('socials').find({}).toArray()) {
         const v = {};

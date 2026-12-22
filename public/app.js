@@ -212,7 +212,7 @@ function fmtTime(t, tf) {
 // Candlestick / line chart with volume bars. Touch and drag to read a candle.
 function drawChart(holder, tip, candles, tf, opts) {
   holder.textContent = '';
-  const k = opts.mcap ? (opts.k || 0) : 1;
+  const k = 1;
   const W = 360, H = 250, L = 6, R = 62, T = 14, VB = 38, B = 22;
   const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart' });
   holder.appendChild(svg);
@@ -298,15 +298,16 @@ function drawChart(holder, tip, candles, tf, opts) {
   showLast();
 }
 
-function chartBox(id, candles, tf0, k, since, canMcap) {
+function chartBox(id, candles, mcCandles, tf0, since, canMcap, mcEst) {
   const wrap = h('div', { class: 'chartbox' });
   const tip = h('div', { class: 'tip' });
   const holder = h('div', { class: 'chartholder' });
-  const st = { tf: tf0, line: false, mcap: false, candles, k };
+  const st = { tf: tf0, line: false, mcap: false, candles, mcCandles };
   const note = h('div', { class: 'note' });
-  const setNote = (t) => { note.textContent = t ? 'Prices recorded since ' + new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '. History grows over time.' : ''; };
+  const setNote = (t) => { note.textContent = t ? 'Prices recorded since ' + new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '. History grows over time.' + (mcEst && st.mcap ? ' Older market cap points are estimated.' : '') : ''; };
+  let lastSince = since;
   setNote(since);
-  const redraw = () => drawChart(holder, tip, st.candles, st.tf, st);
+  const redraw = () => drawChart(holder, tip, st.mcap ? st.mcCandles : st.candles, st.tf, st);
   const tfRow = h('div', { class: 'rng' });
   const optRow = h('div', { class: 'rng opt' });
   const tfBtn = {};
@@ -319,18 +320,18 @@ function chartBox(id, candles, tf0, k, since, canMcap) {
         const r = await fetch('/api/token/' + encodeURIComponent(id) + '?tf=' + key);
         if (!r.ok) throw new Error();
         const j = await r.json();
-        if (st.tf === key) { st.candles = j.candles; st.k = j.mc_per_usd; setNote(j.since); redraw(); }
+        if (st.tf === key) { st.candles = j.candles; st.mcCandles = j.mc_candles || []; lastSince = j.since; setNote(j.since); redraw(); }
       } catch (e) { /* keep current chart */ }
     });
     tfBtn[key] = b; tfRow.appendChild(b);
   });
   const mkToggle = (label, key, onVal, offVal) => {
     const b = h('button', { type: 'button', class: 'rb' }, offVal);
-    b.addEventListener('click', () => { st[key] = !st[key]; b.textContent = st[key] ? onVal : offVal; redraw(); });
+    b.addEventListener('click', () => { st[key] = !st[key]; b.textContent = st[key] ? onVal : offVal; setNote(lastSince); redraw(); });
     optRow.appendChild(b);
   };
   mkToggle('type', 'line', 'Line', 'Candles');
-  if (canMcap) mkToggle('unit', 'mcap', 'MCap', 'Price'); // history can't be shown as market cap while the supply on the curve is still growing
+  if (canMcap) mkToggle('unit', 'mcap', 'MCap', 'Price');
   wrap.appendChild(tfRow); wrap.appendChild(optRow); wrap.appendChild(tip); wrap.appendChild(holder); wrap.appendChild(note);
   markTf(); redraw();
   return wrap;
@@ -353,7 +354,7 @@ async function openDetail(id) {
   sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links)), h('div', { class: 'sub' }, t.name))));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
-  sheet.appendChild(chartBox(t.id, t.candles, t.tf || '5m', t.mc_per_usd, t.since, t.status === 'graduated'));
+  sheet.appendChild(chartBox(t.id, t.candles, t.mc_candles || [], t.tf || '5m', t.since, !!(t.mc_candles && t.mc_candles.length), !!t.mc_est));
   const c = chips(t, true); if (c) sheet.appendChild(c);
   sheet.appendChild(h('div', { class: 'grid2' },
     box('PRICE IN XRS', t.price_xrs.toPrecision(4) + ' XRS'),
@@ -364,6 +365,15 @@ async function openDetail(id) {
     box('AGE', t.age_h == null ? '—' : fmtAge(t.age_h)),
     box('1H / 6H', fmtPct(t.chg1h) + ' / ' + fmtPct(t.chg6h), pctClass(t.chg6h)),
     box(t.status === 'curve' ? 'CURVE PROGRESS' : 'STATUS', t.status === 'curve' ? t.progress.toFixed(1) + '% (' + Math.round(t.collected).toLocaleString() + ' / ' + Math.round(t.target).toLocaleString() + ' XRS)' : (STATUS[t.status] || t.status))));
+  if (t.ath) {
+    const a = t.ath, ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
+    sheet.appendChild(h('div', { class: 'grid2' },
+      box('ATH PRICE', fmtPrice(a.price)),
+      box('DOWN FROM ATH', fmtPct(a.down_pct), pctClass(a.down_pct)),
+      box('ATH MARKET CAP', fmtUsd(a.mcap)),
+      box('ATH REACHED', ago(a.t))));
+    sheet.appendChild(h('div', { class: 'note' }, 'ATH is the highest price this screener has recorded' + (t.since ? ' (since ' + new Date(t.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ')' : '') + '.'));
+  }
   const ic = infoCard(t); if (ic) sheet.appendChild(ic);
   if (t.vesting) sheet.appendChild(h('div', { class: 'desc' }, 'This token has sell limits: at most ' + t.vest_max_sell_pct + '% of a holding can be sold per period.'));
   if (t.desc) sheet.appendChild(h('div', { class: 'desc' }, t.desc));
