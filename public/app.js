@@ -411,7 +411,7 @@ async function openDetail(id) {
     sheet.appendChild(h('div', { class: 'note' }, 'ATH is the highest price this screener has recorded' + (t.since ? ' (since ' + new Date(t.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ')' : '') + '.'));
   }
   const ic = infoCard(t); if (ic) sheet.appendChild(ic);
-  sheet.appendChild(holdersBox(t));
+  sheet.appendChild(holdersBox(t, t.sym, true));
   if (t.vesting) sheet.appendChild(h('div', { class: 'desc' }, 'This token has sell limits: at most ' + t.vest_max_sell_pct + '% of a holding can be sold per period.'));
   if (t.desc) sheet.appendChild(h('div', { class: 'desc' }, t.desc));
   const copy = h('button', { class: 'btn ghost', type: 'button' }, 'Copy');
@@ -442,26 +442,56 @@ function copyChip(text) {
 }
 function irow(label, value) { return h('div', { class: 'irow' }, h('span', { class: 'il' }, label), h('span', { class: 'iv' }, value)); }
 
-function holdersBox(t) {
+function holdersBox(t, sym, withHolders) {
   const wrap = h('div', { class: 'holders' });
-  const title = h('div', { class: 'ititle' }, 'HOLDERS');
+  const tabs = h('div', { class: 'tabs' });
   const body = h('div', { class: 'hbody' }, h('div', { class: 'note' }, 'Loading…'));
-  wrap.appendChild(title); wrap.appendChild(body);
-  fetch('/api/holders/' + encodeURIComponent(t.id)).then((r) => { if (!r.ok) throw new Error(); return r.json(); }).then((d) => {
-    title.textContent = 'HOLDERS (' + Number(d.count).toLocaleString() + ')';
-    body.textContent = '';
-    if (!d.holders.length) { body.appendChild(h('div', { class: 'note' }, 'No holders yet.')); return; }
-    d.holders.forEach((x, i) => {
-      const short = x.a.slice(0, 4) + '…' + x.a.slice(-4);
-      body.appendChild(h('div', { class: 'hrow' },
-        h('span', { class: 'hn' }, String(i + 1)),
-        (() => { const sp = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short); sp.addEventListener('click', () => { try { navigator.clipboard.writeText(x.a); sp.textContent = 'Copied'; setTimeout(() => { sp.textContent = short; }, 1200); } catch (e) {} }); return sp; })(),
-        x.dev ? h('span', { class: 'tag' }, 'Dev') : null,
-        h('span', { class: 'hp' }, x.pct == null ? '' : x.pct.toFixed(x.pct < 0.1 ? 3 : 2) + '%'),
-        h('span', { class: 'hb' }, fmtCompact(x.bal))));
-    });
-    if (d.count > d.holders.length) body.appendChild(h('div', { class: 'note' }, 'Showing the top ' + d.holders.length + ' holders. Balances are read from the Xeris node and may include the bonding curve and pool wallets.'));
-  }).catch(() => { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Holders are not available right now.')); });
+  const tabBtn = {};
+  let cur = 'trades', timer = null, holdersLabel = 'Holders';
+  const ago = (ms) => { const m = Math.max(0, Math.floor((Date.now() - ms) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.floor(m / 60) + 'h ago' : Math.floor(m / 1440) + 'd ago'; };
+  const short = (a) => a.slice(0, 4) + '…' + a.slice(-4);
+  const copyAddr = (a, span) => span.addEventListener('click', () => { try { navigator.clipboard.writeText(a); const o = span.textContent; span.textContent = 'Copied'; setTimeout(() => { span.textContent = o; }, 1200); } catch (e) {} });
+  const mark = () => Object.keys(tabBtn).forEach((k) => { tabBtn[k].className = 'rb' + (k === cur ? ' on' : ''); });
+  async function loadTrades() {
+    try {
+      const r = await fetch('/api/trades/' + encodeURIComponent(t.id)); if (!r.ok) throw new Error();
+      const d = await r.json();
+      if (cur !== 'trades') return;
+      body.textContent = '';
+      if (!d.trades.length) { body.appendChild(h('div', { class: 'note' }, 'No trades recorded yet. New trades appear here within a minute.')); return; }
+      d.trades.forEach((x) => {
+        const w = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short(x.w)); copyAddr(x.w, w);
+        body.appendChild(h('div', { class: 'trow' },
+          h('div', { class: 'tl' }, w, h('div', { class: x.side === 'buy' ? 'up' : 'down' }, (x.side === 'buy' ? 'Bought ' : 'Sold ') + ago(x.t))),
+          h('div', { class: 'tr' }, h('b', null, fmtCompact(x.tok) + ' ' + sym), h('div', { class: 'mut' }, '≈ ' + fmtUsd(x.usd) + (x.xrs > 0 && t.id !== 'xrs' ? ' · ' + fmtCompact(x.xrs) + ' XRS' : '')))));
+      });
+      body.appendChild(h('div', { class: 'note' }, 'Trades are read from the chain as blocks arrive. Sizes and values are estimates at the price when the trade happened.'));
+    } catch (e) { if (cur === 'trades') { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Trades are not available right now.')); } }
+  }
+  async function loadHolders() {
+    try {
+      const r = await fetch('/api/holders/' + encodeURIComponent(t.id)); if (!r.ok) throw new Error();
+      const d = await r.json();
+      holdersLabel = 'Holders (' + Number(d.count).toLocaleString() + ')'; if (tabBtn.holders) tabBtn.holders.textContent = holdersLabel;
+      if (cur !== 'holders') return;
+      body.textContent = '';
+      if (!d.holders.length) { body.appendChild(h('div', { class: 'note' }, 'No holders yet.')); return; }
+      d.holders.forEach((x, i) => {
+        const a = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short(x.a)); copyAddr(x.a, a);
+        body.appendChild(h('div', { class: 'hrow' }, h('span', { class: 'hn' }, String(i + 1)), a, x.dev ? h('span', { class: 'tag' }, 'Dev') : null,
+          h('span', { class: 'hp' }, x.pct == null ? '' : x.pct.toFixed(x.pct < 0.1 ? 3 : 2) + '%'), h('span', { class: 'hb' }, fmtCompact(x.bal))));
+      });
+      if (d.count > d.holders.length) body.appendChild(h('div', { class: 'note' }, 'Showing the top ' + d.holders.length + ' holders. Balances come from the Xeris node and may include the bonding curve and pool wallets.'));
+    } catch (e) { if (cur === 'holders') { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Holders are not available right now.')); } }
+  }
+  const show = (k) => { cur = k; mark(); body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Loading…')); if (k === 'trades') loadTrades(); else loadHolders(); };
+  const mk = (k, label) => { const b = h('button', { type: 'button', class: 'rb' }, label); b.addEventListener('click', () => show(k)); tabBtn[k] = b; tabs.appendChild(b); };
+  mk('trades', 'Trades');
+  if (withHolders) mk('holders', 'Holders');
+  wrap.appendChild(tabs); wrap.appendChild(body);
+  show('trades');
+  if (withHolders) { fetch('/api/holders/' + encodeURIComponent(t.id)).then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && tabBtn.holders) { tabBtn.holders.textContent = 'Holders (' + Number(d.count).toLocaleString() + ')'; } }).catch(() => {}); }
+  timer = setInterval(() => { if (!wrap.isConnected || openId !== t.id) { clearInterval(timer); return; } if (cur === 'trades') loadTrades(); }, 15000);
   return wrap;
 }
 
@@ -545,6 +575,7 @@ async function openXrs() {
     if (n.txs) nb.push(box('TRANSACTIONS', n.txs.toLocaleString()));
   }
   sheet.appendChild(h('div', { class: 'grid2' }, boxes));
+  sheet.appendChild(holdersBox({ id: 'xrs' }, 'XRS', false));
   if (nb.length) { sheet.appendChild(h('div', { class: 'note' }, 'Network')); sheet.appendChild(h('div', { class: 'grid2' }, nb)); }
   const bits = ['Price is the XRS/xUSDC pool on the Xeris DEX.'];
   if (t.vol_src !== 'node') bits.push('Volume is estimated from pool movement.');

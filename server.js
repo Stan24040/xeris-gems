@@ -687,6 +687,120 @@ async function detailView(id, tfKey) {
 }
 
 // ── Polling loop ────────────────────────────────────────────────────────────
+// ── Live trades, read from blocks ───────────────────────────────────────────
+// The node has no trades list, so every block with transactions is read and the swaps are picked out.
+const tradesMem = new Map();      // token id (or 'xrs') -> trades, newest first
+const tradeSigs = new Set();
+const tradeMethods = {};          // method name -> count (for diagnosis, shown on /healthz)
+const tradeScan = { last: 0, busy: false, started: false };
+const TRADES_KEEP = 200;
+const BACKFILL_SLOTS = Number(process.env.TRADES_BACKFILL_SLOTS) || 6000;
+
+function tradeTarget(contractId) {
+  if (contractId === XRS_POOL) return { id: 'xrs', kind: 'xrs' };
+  const id = String(contractId || '').toLowerCase().replace(/^lp_/, '');
+  const rec = tokens.get(id);
+  if (rec && rec.m) return { id, kind: 'curve', rec };
+  for (const r of tokens.values()) if (r.m && r.m.pool && r.m.pool === contractId) return { id: r.id, kind: 'pool', rec: r };
+  return null;
+}
+function usdNear(rec, t) {
+  const s = series(rec);
+  if (!s.length) return 0;
+  let best = s[0];
+  for (const p of s) { if (p[0] <= t) best = p; else break; }
+  return best[1] || 0;
+}
+const ARG_KEYS = ['amount_in', 'input_amount', 'token_amount', 'xrs_amount', 'amount_xrs', 'xrs_in', 'amount', 'input'];
+function parseTrade(tx, t) {
+  const d = tx && tx.details;
+  if (!d || !d.contract_id || !d.method) return null;
+  const tg = tradeTarget(d.contract_id);
+  if (!tg) return null;
+  const meth = String(d.method);
+  const a = d.args || {};
+  let side = null;
+  if (/sell/.test(meth)) side = 'sell'; else if (/buy/.test(meth)) side = 'buy';
+  else if (meth === 'swap_a_to_b') side = 'sell';
+  else if (meth === 'swap_b_to_a') side = 'buy';
+  const it = String(a.input_token || a.token_in || '');
+  if (it && tg.kind === 'pool' && tg.rec.m.tokenId) side = it === tg.rec.m.tokenId ? 'sell' : 'buy';
+  if (it && tg.kind === 'xrs') side = /xrs/.test(it) ? 'sell' : 'buy';
+  tradeMethods[meth] = (tradeMethods[meth] || 0) + 1;
+  if (!side) return null;
+  let raw = 0;
+  for (const k of ARG_KEYS) if (a[k] != null && num(a[k]) > 0) { raw = num(a[k]); break; }
+  if (!(raw > 0)) return null;
+  const xu = xrsUsd > 0 ? xrsUsd : 0;
+  let tok = 0, xrs = 0, usd = 0;
+  if (tg.kind === 'xrs') {
+    if (side === 'sell') { xrs = raw / 1e9; usd = xrs * xu; }
+    else { usd = raw / 1e6; xrs = xu > 0 ? usd / xu : 0; }
+    tok = xrs;
+  } else {
+    const px = usdNear(tg.rec, t);
+    if (side === 'sell') { tok = raw / 1e9; usd = tok * px; xrs = xu > 0 ? usd / xu : 0; }
+    else { xrs = raw / 1e9; usd = xrs * xu; tok = px > 0 ? usd / px : 0; }
+  }
+  return { id: tg.id, side, w: String(tx.from || ''), tok, xrs, usd, t, s: String(tx.signature || ''), m: meth };
+}
+function addTrade(tr) {
+  if (tradeSigs.has(tr.s)) return false;
+  tradeSigs.add(tr.s);
+  const arr = tradesMem.get(tr.id) || [];
+  arr.push(tr); arr.sort((x, y) => y.t - x.t);
+  if (arr.length > TRADES_KEEP) arr.length = TRADES_KEEP;
+  tradesMem.set(tr.id, arr);
+  return true;
+}
+async function scanTrades() {
+  if (tradeScan.busy || !(slotInfo.slot > 0)) return;
+  tradeScan.busy = true;
+  try {
+    const head = slotInfo.slot - 3;
+    if (!tradeScan.started) { tradeScan.started = true; if (!tradeScan.last) { tradeScan.last = head - BACKFILL_SLOTS; if (tradeScan.resumeTs) { const back = Math.ceil((Date.now() - tradeScan.resumeTs) / (slotInfo.msPerSlot || 4000)) + 10; if (back < BACKFILL_SLOTS) tradeScan.last = head - back; } } }
+    // list recent blocks, newest first, until we are back at the last slot that was read
+    const todo = [];
+    for (let page = 1; page <= 80; page++) {
+      const j = await getJson(RPC + '/v2/blocks?page=' + page + '&page_size=100', 12000);
+      const b = ((j && (j.data || j.blocks)) || []).map((x) => ({ slot: num(x.slot), n: num(x.tx_count != null ? x.tx_count : x.transaction_count), ts: num(x.poh_timestamp) })).filter((x) => x.slot > 0);
+      if (!b.length) break;
+      for (const x of b) if (x.slot > tradeScan.last && x.slot <= head && x.n > 0) todo.push(x);
+      if (Math.min(...b.map((x) => x.slot)) <= tradeScan.last + 1) break;
+    }
+    todo.sort((x, y) => x.slot - y.slot);
+    let pendingSlot = 0, saved = 0;
+    for (const bl of todo) {
+      const d = await getJson(RPC + '/v2/block/slot/' + bl.slot, 10000).catch(() => null);
+      const txs = (d && d.data && d.data.transactions) || [];
+      for (const tx of txs) {
+        if (!/^contract_call/.test(String(tx.tx_type || ''))) continue;
+        const tr = parseTrade(tx, bl.ts || Date.now());
+        if (!tr || tradeSigs.has(tr.s)) continue;
+        let ok = false;
+        try {
+          const f = await getJson(RPC + '/v2/tx/' + encodeURIComponent(tr.s), 8000);
+          const st = f && f.data && f.data.status;
+          const ins = (f && f.data && f.data.instructions) || [];
+          if (st === 'confirmed' && ins.every((i) => !i.status || i.status === 'confirmed')) ok = true;
+          else if (st !== 'failed' && !ins.some((i) => i.status === 'failed')) { if (!pendingSlot) pendingSlot = bl.slot; }
+        } catch (e) { if (!pendingSlot) pendingSlot = bl.slot; }
+        if (ok && addTrade(tr)) {
+          saved++;
+          if (db) db.collection('trades').insertOne(Object.assign({ _id: tr.s, d: new Date(tr.t) }, tr)).catch(() => {});
+        }
+      }
+    }
+    tradeScan.last = pendingSlot ? pendingSlot - 1 : head;
+    if (saved) console.log('[trades] +' + saved + ', last slot ' + tradeScan.last);
+  } catch (e) { console.log('[trades] ' + e.message); }
+  finally { tradeScan.busy = false; }
+}
+function tradesView(id) {
+  const arr = tradesMem.get(id) || [];
+  return { trades: arr.slice(0, 50).map((x) => ({ side: x.side, w: x.w, tok: x.tok, xrs: x.xrs, usd: x.usd, t: x.t })), count: arr.length, since: tradeScan.last > 0 ? Date.now() - Math.max(0, slotInfo.slot - tradeScan.last) * (slotInfo.msPerSlot || 4000) : null };
+}
+
 async function poll() {
   try {
     try { await updateXrsPrice(); } catch (e) { console.log('[poll] xrs price: ' + e.message); }
@@ -696,6 +810,7 @@ async function poll() {
     const ids = await listLaunchpadIds();
     await runPool(ids, 8, loadToken);
     updatedAt = Date.now();
+    scanTrades().catch(() => {});
     console.log('[poll] ok, tokens: ' + tokens.size + ', xrsUsd: ' + xrsUsd.toFixed(6));
   } catch (e) {
     console.log('[poll] failed: ' + e.message);
@@ -728,6 +843,15 @@ async function initDb() {
       const xd = await db.collection('xrs_snaps').find({ t: { $gte: Date.now() - KEEP_MS } }).sort({ t: 1 }).toArray();
       for (const d of xd) { xrsRec.hist.push({ t: d.t, usd: d.usd, cum: d.cum }); xrsRec.lastSnap = d.t; }
     } catch (e) { console.log('[db] xrs load: ' + e.message); }
+    try {
+      await db.collection('trades').createIndex({ d: 1 }, { expireAfterSeconds: Math.floor(KEEP_MS / 1000) });
+      await db.collection('trades').createIndex({ t: -1 });
+      let maxSlotTs = 0;
+      for (const d of await db.collection('trades').find({}).sort({ t: -1 }).limit(4000).toArray()) {
+        if (d && d.s && d.id && ['buy', 'sell'].includes(d.side)) { addTrade({ id: String(d.id), side: d.side, w: String(d.w || ''), tok: num(d.tok), xrs: num(d.xrs), usd: num(d.usd), t: num(d.t), s: String(d.s), m: String(d.m || '') }); if (num(d.t) > maxSlotTs) maxSlotTs = num(d.t); }
+      }
+      if (maxSlotTs) tradeScan.resumeTs = maxSlotTs;
+    } catch (e) { console.log('[db] trades load: ' + e.message); }
     try {
       for (const d of await db.collection('images').find({}).toArray()) {
         if (d && typeof d._id === 'string' && d.data) { const buf = Buffer.from(d.data.buffer || d.data); const ct = imgType(buf); if (ct) uploads.set(d._id, { ct, buf }); }
@@ -995,7 +1119,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && (p === '/api/socials/submit' || p.startsWith('/api/admin/'))) return handlePost(req, res, p);
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
 
-  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt });
+  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods });
 
   if (p.startsWith('/api/')) {
     const ip = ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?';
@@ -1006,6 +1130,11 @@ const server = http.createServer((req, res) => {
     if (p === '/api/xrs') {
       const v = xrsView(url.searchParams.get('tf'));
       return v ? sendJson(res, 200, v) : sendJson(res, 503, { error: 'no data yet' });
+    }
+    if (p.startsWith('/api/trades/')) {
+      const id = decodeURIComponent(p.slice('/api/trades/'.length)).toLowerCase();
+      if (id !== 'xrs' && !LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
+      return sendJson(res, 200, tradesView(id), true);
     }
     if (p.startsWith('/api/holders/')) {
       const id = decodeURIComponent(p.slice('/api/holders/'.length)).toLowerCase();

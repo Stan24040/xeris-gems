@@ -25,6 +25,11 @@ main{padding:0 0 24px}
 .ha{color:var(--txt);cursor:pointer;font-family:ui-monospace,monospace}
 .hp{margin-left:auto;color:var(--mut)}
 .hb{min-width:64px;text-align:right;font-weight:600}
+.tabs{display:flex;gap:8px;margin-bottom:6px}
+.trow{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:14px}
+.tl .ha{display:block;margin-bottom:2px}
+.tr{text-align:right}
+.mut{color:var(--mut);font-size:12px}
 .banner{width:100%;aspect-ratio:3/1;border-radius:14px;overflow:hidden;margin:0 0 12px;background:var(--panel2)}
 .banner img{width:100%;height:100%;object-fit:cover;display:block}
 .who{display:flex;align-items:center;gap:12px;min-width:0}

@@ -58,9 +58,16 @@ http.createServer((req, res) => {
   if (p === '/v2/stats') return send({ success: true, data: { block_height: 749412, current_slot: 749412, total_transactions: 7326, total_accounts: 778, total_staked: 424525263931797, validator_count: 3, tps_estimate: 0.033 } });
   if (p === '/v2/blocks') {
     const s = curSlot(); const data = [];
-    for (let i = 0; i < 20; i++) data.push({ slot: s - i, poh_timestamp: Date.now() - i * SLOT_MS });
+    const size = Number(u.searchParams.get('page_size') || u.searchParams.get('limit') || 20), page = Number(u.searchParams.get('page') || 1);
+    for (let i = 0; i < size; i++) { const sl = s - (page - 1) * size - i; data.push({ slot: sl, poh_timestamp: Date.now() - (s - sl) * SLOT_MS, tx_count: sl % 7 === 0 ? 1 : 0 }); }
     return send({ success: true, data });
   }
+  { const m2 = /^\/v2\/block\/slot\/(\d+)$/.exec(p); if (m2) { const sl = Number(m2[1]); const ids = Object.keys(toks); const id = ids[sl % ids.length];
+    const kinds = [{ contract_id: id, method: 'sell_tokens', args: { token_amount: 4196492923749623, min_xrs_out: 1 } }, { contract_id: id, method: 'buy_tokens', args: { xrs_amount: 500000000000, min_tokens_out: 1 } }, { contract_id: 'xrs-xusdc-mainnet-v1', method: 'swap_a_to_b', args: { amount_in: 100000000000, input_token: 'xrs_native' } }, { contract_id: 'bogus-contract', method: 'x', args: {} }];
+    const k = kinds[Math.floor(sl / 7) % kinds.length];
+    const tx = sl % 7 === 0 ? [{ from: 'F16X8K6YZhmrn7yfb6Uw6sp7yM1bhCrTTgyCQEosr8F', signature: 'SIG' + sl, status: 'included', tx_type: 'contract_call:' + k.method, details: k, to: k.contract_id, block_slot: sl }] : [];
+    return send({ success: true, data: { slot: sl, transaction_count: tx.length, transactions: tx } }); } }
+  { const m3 = /^\/v2\/tx\/SIG(\d+)$/.exec(p); if (m3) return send({ success: true, data: { status: Number(m3[1]) % 49 === 0 ? 'failed' : 'confirmed', instructions: [{ index: 0, status: Number(m3[1]) % 49 === 0 ? 'failed' : 'confirmed' }] } }); }
   if (p === '/contract/xrs-xusdc-mainnet-v1') return send({ contract: { contract_type: 'Swap', state: { Swap: { token_a: 'xrs_native', token_b: 'xeris_usdc', reserve_a: 5e14, reserve_b: 8.5e9, fee_bps: 30 } } } });
   const pm = p.match(/^\/contract\/(lp_.+_xrs_pool)$/);
   if (pm) {

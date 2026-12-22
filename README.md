@@ -34,3 +34,7 @@ Tune the gem rules in the `GEM` object at the top of `server.js`.
 2. Railway: New Project, Deploy from GitHub repo.
 3. (Optional) add `MONGO_URL` with a user that can only read and write the `xerisgems` database.
 4. Settings, Networking, Generate Domain.
+
+## Live trades
+
+The node has no trades list, so the screener reads each new block (`/v2/blocks`, `/v2/block/slot/<n>`), picks out contract calls on launchpad curves, token pools and the XRS pool, and confirms each with `/v2/tx/<sig>`. Failed transactions are dropped. Trades are kept in MongoDB for 7 days. On a fresh start it reads back about 6000 slots (set `TRADES_BACKFILL_SLOTS` to change this). `/healthz` shows `trades`, `trade_scan_slot` and `trade_methods` (a count of each contract method seen) for diagnosis.
