@@ -36,13 +36,13 @@
       acts.appendChild(ok); acts.appendChild(no); c.appendChild(acts); out.appendChild(c);
     });
     out.appendChild(el('h2', null, 'Set links directly'));
-    var sel = el('select'); data.tokens.forEach(function (t) { var o = el('option', null, t.sym + ' - ' + t.id); o.value = t.id; sel.appendChild(o); });
+    var sel = el('select'); var setList = (data.coins || []).concat(data.tokens); setList.forEach(function (t) { var o = el('option', null, t.sym + ' - ' + t.id); o.value = t.id; sel.appendChild(o); });
     out.appendChild(sel);
     var w = el('input'), x = el('input'), g = el('input');
     w.placeholder = 'Website (https://...)'; x.placeholder = 'X (https://x.com/... or @name)'; g.placeholder = 'Telegram (https://t.me/...)';
     [w, x, g].forEach(function (i) { i.maxLength = 200; i.autocomplete = 'off'; });
     function fill() {
-      var t = data.tokens.filter(function (q) { return q.id === sel.value; })[0];
+      var t = setList.filter(function (q) { return q.id === sel.value; })[0];
       var l = (t && t.links) || {};
       w.value = l.website || ''; x.value = l.x || ''; g.value = l.telegram || '';
     }

@@ -453,7 +453,7 @@ async function openXrs() {
   if (openId !== 'xrs') return;
   const sheet = h('div', { class: 'sheet' });
   sheet.appendChild(closeBtn());
-  sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: 'XRS', img: '/xrs.png' }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, 'XRS')), h('div', { class: 'sub' }, 'Xeris · native coin'))));
+  sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: 'XRS', img: '/xrs.png' }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, 'XRS'), socLinks(t.links)), h('div', { class: 'sub' }, 'Xeris · native coin'))));
   sheet.appendChild(h('div', { class: 'big' }, '$' + (t.price_usd >= 1 ? t.price_usd.toFixed(2) : t.price_usd.toPrecision(4))));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
   sheet.appendChild(chartBox('/api/xrs', t.candles, t.mc_candles || [], t.tf || '5m', t.since, !!(t.mc_candles && t.mc_candles.length), false, true));

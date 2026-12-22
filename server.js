@@ -201,7 +201,7 @@ function xrsView(tfKey) {
     tf, candles: xc, mc_candles: mcSupply ? xc.map((c) => [c[0], c[1] * mcSupply, c[2] * mcSupply, c[3] * mcSupply, c[4] * mcSupply, c[5]]) : [], since: ser[0][0],
     liq: xrsNode.pool && xrsNode.pool.tvl > 0 ? xrsNode.pool.tvl : (xrsRec.pool ? xrsRec.pool.usdc * 2 : null),
     vol24: xrsNode.pool ? xrsNode.pool.vol24 : vol, vol_src: xrsNode.pool ? 'node' : 'est',
-    mining: xrsNode.mining,
+    mining: xrsNode.mining, links: xrsLinks(),
     pool: XRS_POOL, net: xrsNet.v,
     supply: sup ? { total: sup.total, circ: sup.circ || null, src: sup.src } : null,
     mcap: mcSupply ? mcSupply * xrsUsd : null,
@@ -364,6 +364,9 @@ function scoreGem(t, rec, newest, now, v1) {
   return { score, reasons };
 }
 
+
+const XRS_SITE = process.env.XRS_WEBSITE || 'https://xerisweb.com';
+function xrsLinks() { return Object.assign({ website: XRS_SITE }, socials.get('xrs') || {}); }
 
 // ── Token socials (website / X / Telegram) ─────────────────────────────────
 // Links come from (1) links found in the token description, (2) admin-approved overrides.
@@ -690,7 +693,7 @@ async function initDb() {
       for (const d of await db.collection('socials').find({}).toArray()) {
         const v = {};
         for (const k of SOC_KINDS) { const c = cleanLink(k, d[k]); if (c) v[k] = c; }
-        if (/^[a-z0-9]+-[a-z0-9]+$/i.test(String(d.id))) socials.set(String(d.id).toLowerCase(), v);
+        if (/^[a-z0-9]+-[a-z0-9]+$/i.test(String(d.id)) || String(d.id) === 'xrs') socials.set(String(d.id).toLowerCase(), v);
       }
       for (const d of await db.collection('social_requests').find({}).limit(500).toArray()) {
         const v = { id: String(d.id).toLowerCase(), t: Number(d.t) || Date.now() };
@@ -836,7 +839,7 @@ function handlePost(req, res, p) {
     return readJson(req, res, 512, () => {
       const pending = Array.from(pendingSoc.values()).sort((a, b) => b.t - a.t).map((e) => Object.assign(tokenInfo(e.id), { proposed: { website: e.website, x: e.x, telegram: e.telegram }, t: e.t }));
       const list = Array.from(tokens.values()).filter((r) => r.m).sort((a, b) => b.m.created_slot - a.m.created_slot).map((r) => Object.assign(tokenInfo(r.id), { override: socials.get(r.id) || null }));
-      return sendJson(res, 200, { pending, tokens: list }, true);
+      return sendJson(res, 200, { pending, tokens: list, coins: [{ id: 'xrs', sym: 'XRS', links: xrsLinks() }] }, true);
     });
   }
   if (p === '/api/admin/override') {
@@ -863,7 +866,7 @@ function handlePost(req, res, p) {
   if (p === '/api/admin/set' || p === '/api/admin/approve' || p === '/api/admin/reject') {
     return readJson(req, res, 2048, (b) => {
       const id = String(b.id || '').toLowerCase();
-      if (!LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' }, true);
+      if (!LP_ID_RE.test(id) && !(id === 'xrs' && p === '/api/admin/set')) return sendJson(res, 400, { error: 'bad id' }, true);
       if (p === '/api/admin/reject') { pendingSoc.delete(id); dbSavePending(id); return sendJson(res, 200, { ok: true }, true); }
       if (p === '/api/admin/approve') {
         const e = pendingSoc.get(id);
