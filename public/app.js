@@ -338,8 +338,9 @@ function chartBox(id, candles, tf0, k, since, canMcap) {
 
 function box(label, value, cls) { return h('div', { class: 'box' }, h('span', null, label), h('b', { class: cls || '' }, value)); }
 
+function setHash(v) { try { history.replaceState(null, '', v ? '#' + v : location.pathname + location.search); } catch (e) {} }
 async function openDetail(id) {
-  openId = id;
+  openId = id; setHash(id);
   const m = $('#modal');
   m.hidden = false; m.textContent = '';
   m.appendChild(h('div', { class: 'sheet' }, h('div', { class: 'empty' }, 'Loading…')));
@@ -432,7 +433,7 @@ function infoCard(t) {
 }
 
 function closeBtn() { return h('button', { class: 'x', type: 'button', 'aria-label': 'Close', on: { click: closeDetail } }, '×'); }
-function closeDetail() { openId = null; const m = $('#modal'); m.hidden = true; m.textContent = ''; }
+function closeDetail() { openId = null; setHash(''); const m = $('#modal'); m.hidden = true; m.textContent = ''; }
 
 // ── Data ────────────────────────────────────────────────────────────────────
 async function refresh() {
@@ -453,4 +454,7 @@ document.addEventListener('DOMContentLoaded', () => {
   render();
   refresh();
   setInterval(refresh, 30000);
+  const fromHash = () => { const m = /^#(?:lp_)?([a-z0-9][a-z0-9_-]{2,80})$/i.exec(location.hash); if (m && m[1].toLowerCase() !== openId) openDetail(m[1].toLowerCase()); };
+  fromHash();
+  window.addEventListener('hashchange', fromHash);
 });
