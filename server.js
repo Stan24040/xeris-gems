@@ -195,9 +195,10 @@ function xrsView(tfKey) {
   if (xrsUsd > a.usd) { a.usd = xrsUsd; a.t = now; }
   const sup = xrsSupply.total > 0 ? xrsSupply : null;
   const mcSupply = sup ? (sup.circ || sup.total) : 0;
+  const xc = candlesFromSrc(ser, tf);
   return {
     price_usd: xrsUsd, chg1h: chg(3600e3), chg6h: chg(6 * 3600e3), chg24h: chg(86400e3),
-    tf, candles: candlesFromSrc(ser, tf), since: ser[0][0],
+    tf, candles: xc, mc_candles: mcSupply ? xc.map((c) => [c[0], c[1] * mcSupply, c[2] * mcSupply, c[3] * mcSupply, c[4] * mcSupply, c[5]]) : [], since: ser[0][0],
     liq: xrsNode.pool && xrsNode.pool.tvl > 0 ? xrsNode.pool.tvl : (xrsRec.pool ? xrsRec.pool.usdc * 2 : null),
     vol24: xrsNode.pool ? xrsNode.pool.vol24 : vol, vol_src: xrsNode.pool ? 'node' : 'est',
     mining: xrsNode.mining,

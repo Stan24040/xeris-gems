@@ -58,7 +58,7 @@ function fmtAge(hrs) {
   if (hrs < 48) { const m = Math.round((hrs % 1) * 60); return Math.floor(hrs) + 'h' + (m ? ' ' + m + 'm' : ''); }
   return Math.floor(hrs / 24) + 'd';
 }
-const safeImg = (u) => typeof u === 'string' && /^https:\/\//.test(u);
+const safeImg = (u) => typeof u === 'string' && (/^https:\/\//.test(u) || u === '/logo.png');
 
 function avatar(t) {
   const a = h('div', { class: 'av' });
@@ -453,10 +453,10 @@ async function openXrs() {
   if (openId !== 'xrs') return;
   const sheet = h('div', { class: 'sheet' });
   sheet.appendChild(closeBtn());
-  sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: 'XRS', img: null }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, 'XRS')), h('div', { class: 'sub' }, 'Xeris · native coin'))));
+  sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: 'XRS', img: '/logo.png' }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, 'XRS')), h('div', { class: 'sub' }, 'Xeris · native coin'))));
   sheet.appendChild(h('div', { class: 'big' }, '$' + (t.price_usd >= 1 ? t.price_usd.toFixed(2) : t.price_usd.toPrecision(4))));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
-  sheet.appendChild(chartBox('/api/xrs', t.candles, [], t.tf || '5m', t.since, false, false, true));
+  sheet.appendChild(chartBox('/api/xrs', t.candles, t.mc_candles || [], t.tf || '5m', t.since, !!(t.mc_candles && t.mc_candles.length), false, true));
   const ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
   const boxes = [];
   if (t.mcap) boxes.push(box('MARKET CAP', fmtUsd(t.mcap)));
