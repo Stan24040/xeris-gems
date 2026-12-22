@@ -63,6 +63,12 @@
       c.appendChild(linkLine('Website', e.proposed.website));
       c.appendChild(linkLine('X', e.proposed.x));
       c.appendChild(linkLine('Telegram', e.proposed.telegram));
+      if (e.banner) {
+        c.appendChild(el('p', 'desc', 'New banner picture:'));
+        var pv = el('img'); pv.alt = ''; pv.style.cssText = 'width:100%;aspect-ratio:3/1;object-fit:cover;border-radius:10px;background:#12151d';
+        c.appendChild(pv);
+        api('/api/admin/pending-image', { id: e.id }).then(function (j) { pv.src = j.data; }).catch(function () {});
+      }
       var acts = el('div', 'acts');
       var ok = el('button', 'btn', 'Approve'); var no = el('button', 'btn ghost', 'Reject');
       ok.type = no.type = 'button';

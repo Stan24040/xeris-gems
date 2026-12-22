@@ -454,6 +454,30 @@ async function dbSaveSocial(id) {
     else await db.collection('socials').deleteOne({ id });
   } catch (e) { console.log('[db] social save: ' + e.message); }
 }
+const pendingBanner = new Map(); // token id -> { buf, t }, waiting for the admin
+function saveUpload(id, kind, buf, ct) {
+  const rec = tokens.get(id);
+  const key = id + '-' + kind + '-' + Date.now();
+  const field = kind === 'logo' ? 'img' : 'banner';
+  const o = Object.assign({}, overrides.get(id) || {});
+  const old = o[field] && String(o[field]).startsWith('/img/') ? String(o[field]).slice(5) : null;
+  o[field] = '/img/' + key;
+  overrides.set(id, o);
+  uploads.set(key, { ct, buf });
+  if (old) { uploads.delete(old); if (db) db.collection('images').deleteOne({ _id: old }).catch(() => {}); }
+  if (db) db.collection('images').updateOne({ _id: key }, { $set: { data: buf, ct, u: Date.now() } }, { upsert: true }).catch((e) => console.log('[db] image save: ' + e.message));
+  if (rec && rec.m) { if (rec.orig) Object.assign(rec.m, rec.orig); rec.m.banner = null; applyOverride(rec); }
+  dbSaveOverride(id);
+  return o[field];
+}
+async function dbSavePendingBanner(id) {
+  if (!db) return;
+  try {
+    const v = pendingBanner.get(id);
+    if (v) await db.collection('pending_banners').updateOne({ _id: id }, { $set: { data: v.buf, t: v.t } }, { upsert: true });
+    else await db.collection('pending_banners').deleteOne({ _id: id });
+  } catch (e) { console.log('[db] pending banner save: ' + e.message); }
+}
 async function dbSavePending(id) {
   if (!db) return;
   try {
@@ -715,6 +739,9 @@ async function initDb() {
         for (const k of SOC_KINDS) { const c = cleanLink(k, d[k]); if (c) v[k] = c; }
         pendingSoc.set(v.id, v);
       }
+      for (const d of await db.collection('pending_banners').find({}).limit(500).toArray()) {
+        if (d && typeof d._id === 'string' && d.data) { const buf = Buffer.from(d.data.buffer || d.data); if (imgType(buf) === 'image/jpeg') pendingBanner.set(d._id, { buf, t: Number(d.t) || Date.now() }); }
+      }
     } catch (e) { console.log('[db] socials load: ' + e.message); }
     console.log('[db] connected, restored ' + docs.length + ' history points, ' + socials.size + ' social entries');
   } catch (e) {
@@ -830,17 +857,26 @@ function handlePost(req, res, p) {
 
   if (p === '/api/socials/submit') {
     if (recent(submitHits, ip, 3600e3).length >= 6) return sendJson(res, 429, { error: 'Too many submissions. Try again later.' }, true);
-    return readJson(req, res, 2048, (b) => {
+    return readJson(req, res, 420 * 1024, (b) => {
       const id = String(b.id || '').toLowerCase();
       if (!LP_ID_RE.test(id) || !tokens.get(id) || !tokens.get(id).m) return sendJson(res, 404, { error: 'Unknown token' }, true);
       const r = pickLinks(b);
       if (r.error) return sendJson(res, 400, { error: r.error }, true);
-      if (!Object.keys(r.links).length) return sendJson(res, 400, { error: 'Add at least one link' }, true);
-      if (pendingSoc.size >= 300 && !pendingSoc.has(id)) return sendJson(res, 503, { error: 'Review queue is full. Try later.' }, true);
+      let bbuf = null;
+      if (b.banner) {
+        const raw = String(b.banner);
+        if (!/^[A-Za-z0-9+\/=]+$/.test(raw)) return sendJson(res, 400, { error: 'Bad banner picture' }, true);
+        bbuf = Buffer.from(raw, 'base64');
+        if (bbuf.length > 300 * 1024) return sendJson(res, 413, { error: 'Banner picture is too big' }, true);
+        if (imgType(bbuf) !== 'image/jpeg') return sendJson(res, 400, { error: 'Banner must be a picture' }, true);
+      }
+      if (!Object.keys(r.links).length && !bbuf) return sendJson(res, 400, { error: 'Add at least one link or a banner' }, true);
+      if (pendingSoc.size >= 300 && !pendingSoc.has(id) && !pendingBanner.has(id)) return sendJson(res, 503, { error: 'Review queue is full. Try later.' }, true);
       submitHits.get(ip).push(Date.now());
       const entry = Object.assign({ id, t: Date.now() }, r.links);
       pendingSoc.set(id, entry);
       dbSavePending(id);
+      if (bbuf) { pendingBanner.set(id, { buf: bbuf, t: Date.now() }); dbSavePendingBanner(id); }
       return sendJson(res, 200, { ok: true }, true);
     });
   }
@@ -852,7 +888,7 @@ function handlePost(req, res, p) {
 
   if (p === '/api/admin/list') {
     return readJson(req, res, 512, () => {
-      const pending = Array.from(pendingSoc.values()).sort((a, b) => b.t - a.t).map((e) => Object.assign(tokenInfo(e.id), { proposed: { website: e.website, x: e.x, telegram: e.telegram }, t: e.t }));
+      const pending = Array.from(pendingSoc.values()).sort((a, b) => b.t - a.t).map((e) => Object.assign(tokenInfo(e.id), { proposed: { website: e.website, x: e.x, telegram: e.telegram }, banner: pendingBanner.has(e.id), t: e.t }));
       const list = Array.from(tokens.values()).filter((r) => r.m).sort((a, b) => b.m.created_slot - a.m.created_slot).map((r) => Object.assign(tokenInfo(r.id), { override: socials.get(r.id) || null }));
       return sendJson(res, 200, { pending, tokens: list, coins: [{ id: 'xrs', sym: 'XRS', links: xrsLinks(), banner: (overrides.get('xrs') || {}).banner || null }] }, true);
     });
@@ -869,18 +905,7 @@ function handlePost(req, res, p) {
       if (buf.length > 600 * 1024) return sendJson(res, 413, { error: 'Picture is too big' }, true);
       const ct = imgType(buf);
       if (!ct) return sendJson(res, 400, { error: 'Use a JPG, PNG or WebP picture' }, true);
-      const key = id + '-' + kind + '-' + Date.now();
-      const field = kind === 'logo' ? 'img' : 'banner';
-      const o = Object.assign({}, overrides.get(id) || {});
-      const old = o[field] && String(o[field]).startsWith('/img/') ? String(o[field]).slice(5) : null;
-      o[field] = '/img/' + key;
-      overrides.set(id, o);
-      uploads.set(key, { ct, buf });
-      if (old) { uploads.delete(old); if (db) db.collection('images').deleteOne({ _id: old }).catch(() => {}); }
-      if (db) db.collection('images').updateOne({ _id: key }, { $set: { data: buf, ct, u: Date.now() } }, { upsert: true }).catch((e) => console.log('[db] image save: ' + e.message));
-      if (rec) { if (rec.orig) Object.assign(rec.m, rec.orig); rec.m.banner = null; applyOverride(rec); }
-      dbSaveOverride(id);
-      return sendJson(res, 200, { ok: true, url: o[field] }, true);
+      return sendJson(res, 200, { ok: true, url: saveUpload(id, kind, buf, ct) }, true);
     });
   }
   if (p === '/api/admin/override') {
@@ -907,11 +932,12 @@ function handlePost(req, res, p) {
       return sendJson(res, 200, { ok: true, token: tokenInfo(id) }, true);
     });
   }
-  if (p === '/api/admin/set' || p === '/api/admin/approve' || p === '/api/admin/reject') {
+  if (p === '/api/admin/set' || p === '/api/admin/approve' || p === '/api/admin/reject' || p === '/api/admin/pending-image') {
     return readJson(req, res, 2048, (b) => {
       const id = String(b.id || '').toLowerCase();
       if (!LP_ID_RE.test(id) && !(id === 'xrs' && p === '/api/admin/set')) return sendJson(res, 400, { error: 'bad id' }, true);
-      if (p === '/api/admin/reject') { pendingSoc.delete(id); dbSavePending(id); return sendJson(res, 200, { ok: true }, true); }
+      if (p === '/api/admin/reject') { pendingSoc.delete(id); dbSavePending(id); pendingBanner.delete(id); dbSavePendingBanner(id); return sendJson(res, 200, { ok: true }, true); }
+      if (p === '/api/admin/pending-image') { const pb = pendingBanner.get(id); return pb ? sendJson(res, 200, { data: 'data:image/jpeg;base64,' + pb.buf.toString('base64') }, true) : sendJson(res, 404, { error: 'none' }, true); }
       if (p === '/api/admin/approve') {
         const e = pendingSoc.get(id);
         if (!e) return sendJson(res, 404, { error: 'nothing pending' }, true);
@@ -919,6 +945,8 @@ function handlePost(req, res, p) {
         for (const k of SOC_KINDS) if (e[k]) cur[k] = e[k];
         socials.set(id, cur); pendingSoc.delete(id);
         dbSaveSocial(id); dbSavePending(id);
+        const pb = pendingBanner.get(id);
+        if (pb) { saveUpload(id, 'banner', pb.buf, 'image/jpeg'); pendingBanner.delete(id); dbSavePendingBanner(id); }
         return sendJson(res, 200, { ok: true, links: cur }, true);
       }
       const r = pickLinks(b);

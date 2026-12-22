@@ -131,18 +131,43 @@ function socialForm(t) {
     btn.remove();
     const mk = (ph) => h('input', { type: 'text', placeholder: ph, maxlength: '200', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
     const web = mk('Website, e.g. https://mytoken.com'), x = mk('X, e.g. https://x.com/mytoken or @mytoken'), tg = mk('Telegram, e.g. https://t.me/mytoken');
-    const msg = h('div', { class: 'desc' }, 'Links are reviewed before they appear on the site.');
+    let bannerData = '';
+    const pick = h('input', { type: 'file', accept: 'image/*', hidden: 'hidden' });
+    const pickBtn = h('button', { class: 'btn ghost', type: 'button' }, 'Choose banner picture (optional)');
+    pickBtn.addEventListener('click', () => pick.click());
+    pick.addEventListener('change', () => {
+      const file = pick.files && pick.files[0]; pick.value = '';
+      if (!file) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        const im = new Image();
+        im.onerror = () => { msg.textContent = 'That file is not a picture this browser can open.'; };
+        im.onload = () => {
+          const W = 1500, H = 500, c = document.createElement('canvas'); c.width = W; c.height = H;
+          const g = c.getContext('2d'); const sc = Math.max(W / im.width, H / im.height);
+          g.fillStyle = '#0b0d12'; g.fillRect(0, 0, W, H);
+          g.drawImage(im, (W - im.width * sc) / 2, (H - im.height * sc) / 2, im.width * sc, im.height * sc);
+          let d = '';
+          [0.85, 0.72, 0.6, 0.48].some((q) => { d = c.toDataURL('image/jpeg', q).split(',')[1] || ''; return d.length < 280 * 1024; });
+          if (d.length >= 300 * 1024) { msg.textContent = 'Picture is too detailed. Try a simpler one.'; return; }
+          bannerData = d; pickBtn.textContent = 'Banner picture ready (tap to change)'; msg.textContent = 'Banner is cropped to a wide 3:1 shape.';
+        };
+        im.src = rd.result;
+      };
+      rd.readAsDataURL(file);
+    });
+    const msg = h('div', { class: 'desc' }, 'Links and banners are reviewed before they appear on the site.');
     const send = h('button', { class: 'btn', type: 'button' }, 'Submit for review');
     send.addEventListener('click', async () => {
       send.disabled = true; msg.textContent = 'Sending…';
       try {
-        const r = await fetch('/api/socials/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: t.id, website: web.value, x: x.value, telegram: tg.value }) });
+        const r = await fetch('/api/socials/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: t.id, website: web.value, x: x.value, telegram: tg.value, banner: bannerData }) });
         const j = await r.json().catch(() => ({}));
-        if (r.ok) { msg.textContent = 'Sent. Your links will show after review.'; [web, x, tg].forEach((i) => { i.value = ''; }); }
+        if (r.ok) { msg.textContent = 'Sent. Your update will show after review.'; [web, x, tg].forEach((i) => { i.value = ''; }); bannerData = ''; pickBtn.textContent = 'Choose banner picture (optional)'; }
         else { msg.textContent = j.error || 'Could not send. Try again.'; send.disabled = false; }
       } catch (e) { msg.textContent = 'Network error. Try again.'; send.disabled = false; }
     });
-    wrap.appendChild(web); wrap.appendChild(x); wrap.appendChild(tg); wrap.appendChild(send); wrap.appendChild(msg);
+    wrap.appendChild(web); wrap.appendChild(x); wrap.appendChild(tg); wrap.appendChild(pickBtn); wrap.appendChild(pick); wrap.appendChild(send); wrap.appendChild(msg);
   });
   wrap.appendChild(btn);
   return wrap;
