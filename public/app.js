@@ -280,7 +280,7 @@ function drawChart(holder, tip, candles, tf, opts) {
   svg.appendChild(vl);
   const show = (c) => {
     const ch = ((c[4] / c[1] - 1) * 100) || 0;
-    tip.textContent = fmtTime(c[0], tf) + '  O ' + fmtV(c[1]) + '  H ' + fmtV(c[2]) + '  L ' + fmtV(c[3]) + '  C ' + fmtV(c[4]) + '  ' + (ch >= 0 ? '+' : '') + ch.toFixed(2) + '%  Trades ' + c[5];
+    tip.textContent = fmtTime(c[0], tf) + '  O ' + fmtV(c[1]) + '  H ' + fmtV(c[2]) + '  L ' + fmtV(c[3]) + '  C ' + fmtV(c[4]) + '  ' + (ch >= 0 ? '+' : '') + ch.toFixed(2) + '%  ' + (opts.volUsd ? 'Vol ' + fmtUsd(c[5]) : 'Trades ' + c[5]);
   };
   const showLast = () => { vl.setAttribute('visibility', 'hidden'); show(lastC); };
   const at = (clientX) => {
@@ -298,11 +298,11 @@ function drawChart(holder, tip, candles, tf, opts) {
   showLast();
 }
 
-function chartBox(id, candles, mcCandles, tf0, since, canMcap, mcEst) {
+function chartBox(url, candles, mcCandles, tf0, since, canMcap, mcEst, volUsd) {
   const wrap = h('div', { class: 'chartbox' });
   const tip = h('div', { class: 'tip' });
   const holder = h('div', { class: 'chartholder' });
-  const st = { tf: tf0, line: false, mcap: false, candles, mcCandles };
+  const st = { tf: tf0, line: false, mcap: false, candles, mcCandles, volUsd };
   const note = h('div', { class: 'note' });
   const setNote = (t) => { note.textContent = t ? 'Prices recorded since ' + new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '. History grows over time.' + (mcEst && st.mcap ? ' Older market cap points are estimated.' : '') : ''; };
   let lastSince = since;
@@ -317,7 +317,7 @@ function chartBox(id, candles, mcCandles, tf0, since, canMcap, mcEst) {
     b.addEventListener('click', async () => {
       st.tf = key; markTf();
       try {
-        const r = await fetch('/api/token/' + encodeURIComponent(id) + '?tf=' + key);
+        const r = await fetch(url + '?tf=' + key);
         if (!r.ok) throw new Error();
         const j = await r.json();
         if (st.tf === key) { st.candles = j.candles; st.mcCandles = j.mc_candles || []; lastSince = j.since; setNote(j.since); redraw(); }
@@ -354,7 +354,7 @@ async function openDetail(id) {
   sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links)), h('div', { class: 'sub' }, t.name))));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
-  sheet.appendChild(chartBox(t.id, t.candles, t.mc_candles || [], t.tf || '5m', t.since, !!(t.mc_candles && t.mc_candles.length), !!t.mc_est));
+  sheet.appendChild(chartBox('/api/token/' + encodeURIComponent(t.id), t.candles, t.mc_candles || [], t.tf || '5m', t.since, !!(t.mc_candles && t.mc_candles.length), !!t.mc_est));
   const c = chips(t, true); if (c) sheet.appendChild(c);
   sheet.appendChild(h('div', { class: 'grid2' },
     box('PRICE IN XRS', t.price_xrs.toPrecision(4) + ' XRS'),
@@ -442,6 +442,55 @@ function infoCard(t) {
   return card;
 }
 
+async function openXrs() {
+  openId = 'xrs'; setHash('xrs');
+  const m = $('#modal');
+  m.hidden = false; m.textContent = '';
+  m.appendChild(h('div', { class: 'sheet' }, h('div', { class: 'empty' }, 'Loading…')));
+  let t;
+  try { const r = await fetch('/api/xrs'); if (!r.ok) throw new Error(); t = await r.json(); }
+  catch (e) { if (openId === 'xrs') { m.textContent = ''; m.appendChild(h('div', { class: 'sheet' }, closeBtn(), h('div', { class: 'empty' }, 'XRS data is not ready yet. Try again in a minute.'))); } return; }
+  if (openId !== 'xrs') return;
+  const sheet = h('div', { class: 'sheet' });
+  sheet.appendChild(closeBtn());
+  sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: 'XRS', img: null }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, 'XRS')), h('div', { class: 'sub' }, 'Xeris · native coin'))));
+  sheet.appendChild(h('div', { class: 'big' }, '$' + (t.price_usd >= 1 ? t.price_usd.toFixed(2) : t.price_usd.toPrecision(4))));
+  sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
+  sheet.appendChild(chartBox('/api/xrs', t.candles, [], t.tf || '5m', t.since, false, false, true));
+  const ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
+  const boxes = [];
+  if (t.mcap) boxes.push(box('MARKET CAP', fmtUsd(t.mcap)));
+  if (t.fdv && t.supply && t.supply.circ) boxes.push(box('FULLY DILUTED', fmtUsd(t.fdv)));
+  if (t.supply) boxes.push(box('TOTAL SUPPLY', fmtCompact(t.supply.total) + ' XRS'));
+  if (t.supply && t.supply.circ) boxes.push(box('CIRCULATING', fmtCompact(t.supply.circ) + ' XRS'));
+  if (t.liq != null) boxes.push(box('POOL LIQUIDITY', fmtUsd(t.liq)));
+  boxes.push(box('VOLUME 24H (EST.)', fmtUsd(t.vol24)));
+  boxes.push(box('1H / 6H', fmtPct(t.chg1h) + ' / ' + fmtPct(t.chg6h), pctClass(t.chg6h)));
+  boxes.push(box('PAIR', 'XRS / xUSDC'));
+  if (t.ath) {
+    boxes.push(box('ATH PRICE', '$' + (t.ath.price >= 1 ? t.ath.price.toFixed(2) : t.ath.price.toPrecision(4))));
+    boxes.push(box('DOWN FROM ATH', fmtPct(t.ath.down_pct), pctClass(t.ath.down_pct)));
+    boxes.push(box('ATH REACHED', ago(t.ath.t)));
+  }
+  const nb = [];
+  if (t.net) {
+    const n = t.net;
+    if (n.staked > 0) nb.push(box('TOTAL STAKED', fmtCompact(n.staked) + ' XRS' + (t.supply && (t.supply.circ || t.supply.total) ? ' (' + (n.staked / (t.supply.circ || t.supply.total) * 100).toFixed(1) + '% of circulating)' : '')));
+    if (n.staked > 0) nb.push(box('STAKED VALUE', fmtUsd(n.staked * t.price_usd)));
+    if (n.validators) nb.push(box('VALIDATORS', String(n.validators)));
+    if (n.height) nb.push(box('BLOCK HEIGHT', n.height.toLocaleString()));
+    if (n.accounts) nb.push(box('ACCOUNTS', n.accounts.toLocaleString()));
+    if (n.txs) nb.push(box('TRANSACTIONS', n.txs.toLocaleString()));
+  }
+  sheet.appendChild(h('div', { class: 'grid2' }, boxes));
+  if (nb.length) { sheet.appendChild(h('div', { class: 'note' }, 'Network')); sheet.appendChild(h('div', { class: 'grid2' }, nb)); }
+  const bits = ['Price is the XRS/xUSDC pool on the Xeris DEX.', 'Volume is estimated from pool movement.'];
+  if (t.supply) bits.push('Supply figures are set by hand (700M total, 500M still to be mined over 100 years), because the node does not report them. Market cap uses the circulating supply.');
+  else bits.push('Supply and market cap are not shown because the node does not report the XRS supply.');
+  if (t.since) bits.push('ATH is the highest price this screener has recorded (since ' + new Date(t.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ').');
+  sheet.appendChild(h('div', { class: 'desc' }, bits.join(' ')));
+  m.textContent = ''; m.appendChild(sheet);
+}
 function closeBtn() { return h('button', { class: 'x', type: 'button', 'aria-label': 'Close', on: { click: closeDetail } }, '×'); }
 function closeDetail() { openId = null; setHash(''); const m = $('#modal'); m.hidden = true; m.textContent = ''; }
 
@@ -460,11 +509,12 @@ async function refresh() {
 document.addEventListener('DOMContentLoaded', () => {
   $('#q').addEventListener('input', (e) => { query = e.target.value; render(); });
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeDetail(); });
+  $('#xrs').addEventListener('click', () => openXrs());
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDetail(); });
   render();
   refresh();
   setInterval(refresh, 30000);
-  const fromHash = () => { const m = /^#(?:lp_)?([a-z0-9][a-z0-9_-]{2,80})$/i.exec(location.hash); if (m && m[1].toLowerCase() !== openId) openDetail(m[1].toLowerCase()); };
+  const fromHash = () => { if (location.hash === '#xrs') { if (openId !== 'xrs') openXrs(); return; } const m = /^#(?:lp_)?([a-z0-9][a-z0-9_-]{2,80})$/i.exec(location.hash); if (m && m[1].toLowerCase() !== openId) openDetail(m[1].toLowerCase()); };
   fromHash();
   window.addEventListener('hashchange', fromHash);
 });

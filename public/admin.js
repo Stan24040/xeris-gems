@@ -56,7 +56,33 @@
       try { await api('/api/admin/set', { id: sel.value, website: w.value, x: x.value, telegram: g.value }); say('Saved'); load(sel.value); } catch (e) { say(e.message); }
     };
     out.appendChild(el('div', 'acts')).appendChild(save);
-    if (arguments[1]) { sel.value = arguments[1]; fill(); }
+    out.appendChild(el('h2', null, 'Edit token info'));
+    var sel2 = el('select'); data.tokens.forEach(function (t) { var o = el('option', null, t.sym + ' - ' + t.id + (t.edited ? ' (edited)' : '')); o.value = t.id; sel2.appendChild(o); });
+    out.appendChild(sel2);
+    var nm = el('input'), sy = el('input'), im = el('input'), ds = el('textarea');
+    nm.placeholder = 'Name'; sy.placeholder = 'Ticker'; im.placeholder = 'Logo image link (https://...)'; ds.placeholder = 'Description';
+    nm.maxLength = 60; sy.maxLength = 16; im.maxLength = 500; ds.maxLength = 500; ds.rows = 4;
+    [nm, sy, im, ds].forEach(function (i) { i.autocomplete = 'off'; });
+    function fill2() {
+      var t = data.tokens.filter(function (q) { return q.id === sel2.value; })[0] || {};
+      nm.value = t.name || ''; sy.value = t.sym || ''; im.value = t.img || ''; ds.value = t.desc || '';
+    }
+    sel2.onchange = fill2; fill2();
+    out.appendChild(el('label', null, 'Name')); out.appendChild(nm);
+    out.appendChild(el('label', null, 'Ticker')); out.appendChild(sy);
+    out.appendChild(el('label', null, 'Logo image link')); out.appendChild(im);
+    out.appendChild(el('label', null, 'Description')); out.appendChild(ds);
+    out.appendChild(el('p', 'desc', 'Saving shows your text on the site instead of what is on chain. Empty fields keep the on-chain value. Reset removes all your edits for this token.'));
+    var save2 = el('button', 'btn', 'Save info'); save2.type = 'button';
+    var reset2 = el('button', 'btn ghost', 'Reset to on-chain'); reset2.type = 'button';
+    save2.onclick = async function () {
+      try { await api('/api/admin/override', { id: sel2.value, name: nm.value, sym: sy.value, img: im.value, desc: ds.value }); say('Saved'); load(sel2.value); } catch (e) { say(e.message); }
+    };
+    reset2.onclick = async function () {
+      try { await api('/api/admin/override', { id: sel2.value, reset: true }); say('Reset'); load(sel2.value); } catch (e) { say(e.message); }
+    };
+    var acts2 = el('div', 'acts'); acts2.appendChild(save2); acts2.appendChild(reset2); out.appendChild(acts2);
+    if (arguments[1]) { sel.value = arguments[1]; fill(); sel2.value = arguments[1]; fill2(); }
   }
   async function load(keep) {
     key = $('#key').value;

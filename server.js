@@ -28,6 +28,7 @@ let xrsUsd = 0;
 let updatedAt = 0;
 let db = null;
 const athMem = new Map(); // id -> { usd, t, mc, mcT, dirty }
+const overrides = new Map(); // id -> { name, sym, desc, img } set from the admin page
 const slotInfo = { slot: null, msPerSlot: null, at: 0 };
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -100,7 +101,115 @@ async function updateXrsPrice() {
   else if (sw.token_b === 'xrs_native') { xrsRaw = num(sw.reserve_b); usdcRaw = num(sw.reserve_a); }
   else throw new Error('xrs pool tokens unexpected');
   const xrs = xrsRaw / 1e9, usdc = usdcRaw / 1e6; // wXRS 9 decimals, xUSDC 6 decimals
-  if (xrs > 0 && usdc > 0) xrsUsd = usdc / xrs;
+  if (xrs > 0 && usdc > 0) { xrsUsd = usdc / xrs; recordXrs(xrs, usdc); }
+}
+
+// ── XRS coin page: its own price history, ATH, pool liquidity/volume and (if the node exposes it) supply ──
+const xrsRec = { pts: [], hist: [], volCum: 0, prevUsdc: 0, lastSnap: 0, pool: null };
+// The node does not report supply. Xeris: 700M total, about 200M circulating (500M mined over 100 years). Whole coins.
+const XRS_SUPPLY_ENV = Number(process.env.XRS_SUPPLY) || 700e6;
+const XRS_CIRC_ENV = Number(process.env.XRS_CIRCULATING) || 200e6;
+const xrsSupply = { total: XRS_SUPPLY_ENV, circ: Math.min(XRS_CIRC_ENV, XRS_SUPPLY_ENV), t: 0, src: 'configured' };
+
+function recordXrs(xrsAmt, usdc) {
+  const now = Date.now();
+  if (xrsRec.prevUsdc > 0) xrsRec.volCum += Math.abs(usdc - xrsRec.prevUsdc); // volume estimate from pool reserve movement
+  xrsRec.prevUsdc = usdc;
+  xrsRec.pool = { xrs: xrsAmt, usdc, id: XRS_POOL };
+  xrsRec.pts.push([now, xrsUsd, xrsRec.volCum]);
+  const cut = now - KEEP_MS;
+  while (xrsRec.pts.length && xrsRec.pts[0][0] < cut) xrsRec.pts.shift();
+  const a = athMem.get('xrs') || { usd: 0, t: 0, mc: 0, mcT: 0, dirty: false };
+  if (xrsUsd > a.usd) { a.usd = xrsUsd; a.t = now; a.dirty = true; }
+  athMem.set('xrs', a);
+  if (a.dirty && db && now - (a.saved || 0) >= 60000) {
+    a.dirty = false; a.saved = now;
+    db.collection('ath').updateOne({ _id: 'xrs' }, { $set: { usd: a.usd, t: a.t, mc: 0, mcT: 0 } }, { upsert: true }).catch((e) => console.log('[db] ath save failed: ' + e.message));
+  }
+  if (now - xrsRec.lastSnap >= SNAP_MS) {
+    const snap = { t: now, usd: xrsUsd, cum: xrsRec.volCum };
+    xrsRec.hist.push(snap); xrsRec.lastSnap = now;
+    while (xrsRec.hist.length && xrsRec.hist[0].t < cut) xrsRec.hist.shift();
+    if (db) db.collection('xrs_snaps').insertOne(Object.assign({ d: new Date(now) }, snap)).catch((e) => console.log('[db] xrs save failed: ' + e.message));
+  }
+}
+
+const xrsNet = { t: 0, v: null };
+async function updateXrsNet() {
+  if (Date.now() - xrsNet.t < 60000) return;
+  xrsNet.t = Date.now();
+  const j = await getJson(RPC + '/v2/stats', 6000);
+  const d = j && j.data;
+  if (!d || typeof d !== 'object') return;
+  xrsNet.v = {
+    height: num(d.block_height), validators: num(d.validator_count), accounts: num(d.total_accounts),
+    txs: num(d.total_transactions), staked: num(d.total_staked) / 1e9, tps: num(d.tps_estimate),
+  };
+}
+
+const SUPPLY_PATHS = ['/v2/supply', '/supply', '/v2/stats', '/stats', '/v2/network', '/v2/network/stats', '/v2/info', '/info', '/v2/status', '/status'];
+function findSupply(o, depth) {
+  if (!o || typeof o !== 'object' || depth > 3) return null;
+  const pick = (k) => {
+    const v = Number(o[k]);
+    if (!(v > 0)) return 0;
+    const dec = Number(o.decimals);
+    if (dec > 0 && dec <= 18) return v / Math.pow(10, dec);
+    return v >= 1e14 ? v / 1e9 : v; // raw base units look huge, whole coins do not
+  };
+  const total = pick('total_supply') || pick('totalSupply') || pick('supply');
+  const circ = pick('circulating_supply') || pick('circulatingSupply');
+  if (total || circ) return { total: total || circ, circ: circ || 0 };
+  for (const k of Object.keys(o)) { const r = findSupply(o[k], depth + 1); if (r) return r; }
+  return null;
+}
+async function updateXrsSupply() {
+  if (XRS_SUPPLY_ENV || Date.now() - xrsSupply.t < 3600e3) return;
+  xrsSupply.t = Date.now();
+  for (const path of SUPPLY_PATHS) {
+    try {
+      const j = await getJson(RPC + path, 6000);
+      const r = findSupply(j, 0);
+      if (r) { xrsSupply.total = r.total; xrsSupply.circ = r.circ; xrsSupply.src = path; console.log('[xrs] supply from ' + path + ': ' + r.total); return; }
+    } catch (e) { /* endpoint not there */ }
+  }
+}
+
+function xrsSeries() {
+  const pts = xrsRec.pts, firstPt = pts.length ? pts[0][0] : Infinity;
+  const src = [];
+  for (const p of xrsRec.hist) if (p.t < firstPt && p.usd > 0) src.push([p.t, p.usd, p.cum]);
+  for (const p of pts) if (p[1] > 0) src.push(p);
+  return src;
+}
+function xrsView(tfKey) {
+  const ser = xrsSeries();
+  if (!(xrsUsd > 0) || !ser.length) return null;
+  const tf = TFS[tfKey] ? tfKey : '5m';
+  const now = Date.now();
+  const chg = (ms) => {
+    let ref = null;
+    for (const p of ser) if (p[0] >= now - ms) { ref = p; break; }
+    if (!ref) ref = ser[ser.length - 1];
+    return (ref[1] > 0 && now - ref[0] >= 120000) ? (xrsUsd / ref[1] - 1) * 100 : null;
+  };
+  let vol = 0;
+  for (let i = 1; i < ser.length; i++) if (ser[i][0] >= now - 86400e3 && ser[i][2] > ser[i - 1][2]) vol += ser[i][2] - ser[i - 1][2];
+  const a = Object.assign({ usd: 0, t: 0 }, athMem.get('xrs'));
+  for (const p of ser) if (p[1] > a.usd) { a.usd = p[1]; a.t = p[0]; }
+  if (xrsUsd > a.usd) { a.usd = xrsUsd; a.t = now; }
+  const sup = xrsSupply.total > 0 ? xrsSupply : null;
+  const mcSupply = sup ? (sup.circ || sup.total) : 0;
+  return {
+    price_usd: xrsUsd, chg1h: chg(3600e3), chg6h: chg(6 * 3600e3), chg24h: chg(86400e3),
+    tf, candles: candlesFromSrc(ser, tf), since: ser[0][0],
+    liq: xrsRec.pool ? xrsRec.pool.usdc * 2 : null, vol24: vol,
+    pool: XRS_POOL, net: xrsNet.v,
+    supply: sup ? { total: sup.total, circ: sup.circ || null, src: sup.src } : null,
+    mcap: mcSupply ? mcSupply * xrsUsd : null,
+    fdv: sup ? sup.total * xrsUsd : null,
+    ath: { price: a.usd, t: a.t, down_pct: (xrsUsd / a.usd - 1) * 100 },
+  };
 }
 
 // Current slot and average slot duration, from the latest blocks (slot + poh_timestamp in ms)
@@ -190,6 +299,8 @@ function ingest(id, c, st, sw) {
     vt: num(st.virtual_token_reserve),
     curveK: mode === 'graduated' ? 0 : (num(st.virtual_xrs_reserve) + num(st.xrs_collected)) * (num(st.virtual_token_reserve) + remain),
   };
+  rec.orig = { sym: rec.m.sym, name: rec.m.name, img: rec.m.img, desc: rec.m.desc };
+  applyOverride(rec);
   tokens.set(id, rec);
 
   // dense price points for candle charts: one per poll, kept 7 days
@@ -302,6 +413,24 @@ function linksFromDesc(desc) {
   return out;
 }
 
+function applyOverride(rec) {
+  const o = overrides.get(rec.id);
+  if (!o || !rec.m) return;
+  if (o.sym) rec.m.sym = o.sym;
+  if (o.name) rec.m.name = o.name;
+  if (o.desc) rec.m.desc = o.desc;
+  if (o.img) rec.m.img = o.img;
+  rec.m._al = null;
+}
+async function dbSaveOverride(id) {
+  if (!db) return;
+  try {
+    const v = overrides.get(id);
+    if (v) await db.collection('overrides').updateOne({ _id: id }, { $set: Object.assign({}, v, { u: Date.now() }) }, { upsert: true });
+    else await db.collection('overrides').deleteOne({ _id: id });
+  } catch (e) { console.log('[db] override save: ' + e.message); }
+}
+
 function linksFor(rec) {
   if (!rec.m._al) rec.m._al = linksFromDesc(rec.m.desc);
   return Object.assign({}, rec.m._al, socials.get(rec.id) || {});
@@ -384,8 +513,10 @@ function series(rec) {
 
 // OHLC candles from recorded prices (or market caps). Volume = number of trades in the bucket.
 function buildCandles(rec, tf, mc) {
+  return candlesFromSrc(series(rec).map((p) => [p[0], mc ? p[1] * p[3] / 1e9 : p[1], p[2]]), tf);
+}
+function candlesFromSrc(src, tf) {
   const step = TFS[tf];
-  const src = series(rec).map((p) => [p[0], mc ? p[1] * p[3] / 1e9 : p[1], p[2]]);
   if (!src.length) return [];
   const map = new Map();
   let prevTc = src[0][2];
@@ -503,6 +634,8 @@ async function detailView(id, tfKey) {
 async function poll() {
   try {
     try { await updateXrsPrice(); } catch (e) { console.log('[poll] xrs price: ' + e.message); }
+    updateXrsSupply().catch(() => {});
+    updateXrsNet().catch(() => {});
     try { await updateSlot(); } catch (e) { console.log('[poll] slot: ' + e.message); }
     const ids = await listLaunchpadIds();
     await runPool(ids, 8, loadToken);
@@ -534,6 +667,22 @@ async function initDb() {
       rec.lastSnap = d.t;
       tokens.set(d.id, rec);
     }
+    try {
+      await db.collection('xrs_snaps').createIndex({ d: 1 }, { expireAfterSeconds: Math.floor(KEEP_MS / 1000) });
+      const xd = await db.collection('xrs_snaps').find({ t: { $gte: Date.now() - KEEP_MS } }).sort({ t: 1 }).toArray();
+      for (const d of xd) { xrsRec.hist.push({ t: d.t, usd: d.usd, cum: d.cum }); xrsRec.lastSnap = d.t; }
+    } catch (e) { console.log('[db] xrs load: ' + e.message); }
+    try {
+      for (const d of await db.collection('overrides').find({}).toArray()) {
+        if (!d || typeof d._id !== 'string') continue;
+        const o = {};
+        if (d.name) o.name = cleanText(d.name, 60);
+        if (d.sym) o.sym = cleanText(d.sym, 16);
+        if (d.desc) o.desc = cleanText(d.desc, 500);
+        if (d.img && cleanImg(d.img)) o.img = d.img;
+        if (Object.keys(o).length) overrides.set(d._id, o);
+      }
+    } catch (e) { console.log('[db] overrides load: ' + e.message); }
     try {
       for (const d of await db.collection('ath').find({}).toArray()) {
         if (d && typeof d._id === 'string' && d.usd > 0) athMem.set(d._id, { usd: Number(d.usd) || 0, t: Number(d.t) || 0, mc: Number(d.mc) || 0, mcT: Number(d.mcT) || 0, dirty: false, saved: Date.now() });
@@ -653,7 +802,7 @@ function pickLinks(body, strict) {
 
 function tokenInfo(id) {
   const rec = tokens.get(id);
-  return rec && rec.m ? { id, sym: rec.m.sym, name: rec.m.name, creator: rec.m.creator, links: linksFor(rec) } : { id, sym: '?', name: '', creator: '', links: {} };
+  return rec && rec.m ? { id, sym: rec.m.sym, name: rec.m.name, desc: rec.m.desc, img: rec.m.img, edited: overrides.has(id), creator: rec.m.creator, links: linksFor(rec) } : { id, sym: '?', name: '', creator: '', links: {} };
 }
 
 function handlePost(req, res, p) {
@@ -689,6 +838,27 @@ function handlePost(req, res, p) {
       const pending = Array.from(pendingSoc.values()).sort((a, b) => b.t - a.t).map((e) => Object.assign(tokenInfo(e.id), { proposed: { website: e.website, x: e.x, telegram: e.telegram }, t: e.t }));
       const list = Array.from(tokens.values()).filter((r) => r.m).sort((a, b) => b.m.created_slot - a.m.created_slot).map((r) => Object.assign(tokenInfo(r.id), { override: socials.get(r.id) || null }));
       return sendJson(res, 200, { pending, tokens: list }, true);
+    });
+  }
+  if (p === '/api/admin/override') {
+    return readJson(req, res, 4096, (b) => {
+      const id = String(b.id || '').toLowerCase();
+      const rec = tokens.get(id);
+      if (!LP_ID_RE.test(id) || !rec || !rec.m) return sendJson(res, 404, { error: 'Unknown token' }, true);
+      if (b.reset) overrides.delete(id);
+      else {
+        const o = {};
+        const name = cleanText(b.name, 60).trim(); if (name) o.name = name;
+        const sym = cleanText(b.sym, 16).trim(); if (sym) o.sym = sym;
+        const desc = cleanText(b.desc, 500).trim(); if (desc) o.desc = desc;
+        const raw = String(b.img == null ? '' : b.img).trim();
+        if (raw) { const im = cleanImg(raw); if (!im) return sendJson(res, 400, { error: 'Logo must be an https:// image link' }, true); o.img = im; }
+        if (Object.keys(o).length) overrides.set(id, o); else overrides.delete(id);
+      }
+      if (rec.orig) Object.assign(rec.m, rec.orig);
+      applyOverride(rec);
+      dbSaveOverride(id);
+      return sendJson(res, 200, { ok: true, token: tokenInfo(id) }, true);
     });
   }
   if (p === '/api/admin/set' || p === '/api/admin/approve' || p === '/api/admin/reject') {
@@ -729,6 +899,10 @@ const server = http.createServer((req, res) => {
     if (limited(ip)) return sendJson(res, 429, { error: 'rate limited' });
     if (p === '/api/tokens') {
       return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, tokens: listView() });
+    }
+    if (p === '/api/xrs') {
+      const v = xrsView(url.searchParams.get('tf'));
+      return v ? sendJson(res, 200, v) : sendJson(res, 503, { error: 'no data yet' });
     }
     if (p.startsWith('/api/token/')) {
       const id = decodeURIComponent(p.slice('/api/token/'.length)).toLowerCase();

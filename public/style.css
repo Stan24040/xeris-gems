@@ -4,7 +4,7 @@ html,body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-syst
 .top{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(11,13,18,.95);backdrop-filter:blur(8px);z-index:5}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px}
 .logo{display:block;width:32px;height:32px;border-radius:9px;object-fit:cover}
-.xrs{font-size:13px;color:var(--mut)}.xrs b{color:var(--txt)}
+.xrs{font-size:13px;color:var(--mut);cursor:pointer;padding:6px 10px;border:1px solid var(--line,#1d2433);border-radius:10px}.xrs b{color:var(--txt)}.xrs:empty{display:none}
 .searchrow{padding:12px 16px 4px}
 #q{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--txt);font-size:15px;outline:none}
 #q:focus{border-color:var(--acc)}
@@ -73,7 +73,7 @@ main{padding:0 0 24px}
 .soc:hover,.soc:active{color:var(--txt)}
 .symline{display:flex;align-items:center;gap:10px}
 .socform{margin:12px 0;display:flex;flex-direction:column;gap:8px}
-.socform input,.adm input,.adm select{width:100%;box-sizing:border-box;background:var(--panel);border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:10px 12px;font-size:14px}
+.socform input,.adm input,.adm select,.adm textarea{width:100%;box-sizing:border-box;background:var(--panel);border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:10px 12px;font-size:14px}
 .adm{padding:16px;max-width:720px;margin:0 auto}
 .adm h1{font-size:20px}.adm h2{font-size:16px;margin-top:22px}
 .adm .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}

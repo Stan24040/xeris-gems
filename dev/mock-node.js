@@ -52,6 +52,7 @@ http.createServer((req, res) => {
   const am = p.match(/^\/token\/accounts\/(CreatorAddr[A-Za-z0-9]+)$/);
   if (am) return send({ accounts: Object.values(toks).filter((t) => am[1].startsWith('CreatorAddr' + (t.sym === 'NEW' ? 'LFG' : t.sym))).map((t) => ({ token_id: 'lp_' + t.id, balance: 5e15 })) });
   if (p === '/tokens') return send({ count: 2, tokens: Object.values(toks).map((t) => ({ token_id: 'lp_' + t.id })).concat([{ token_id: 'xeris_usdc' }]) });
+  if (p === '/v2/stats') return send({ success: true, data: { block_height: 749412, current_slot: 749412, total_transactions: 7326, total_accounts: 778, total_staked: 424525263931797, validator_count: 3, tps_estimate: 0.033 } });
   if (p === '/v2/blocks') {
     const s = curSlot(); const data = [];
     for (let i = 0; i < 20; i++) data.push({ slot: s - i, poh_timestamp: Date.now() - i * SLOT_MS });
