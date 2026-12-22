@@ -185,11 +185,11 @@ function ingest(id, c, st, sw) {
   };
   tokens.set(id, rec);
 
-  // dense price points for charts: one per poll, kept 24h
+  // dense price points for candle charts: one per poll, kept 7 days
   rec.pts = rec.pts || [];
   if (xrsUsd > 0) {
-    rec.pts.push([now, px * xrsUsd]);
-    const c24 = now - 86400e3;
+    rec.pts.push([now, px * xrsUsd, rec.last.tc]);
+    const c24 = now - KEEP_MS;
     while (rec.pts.length && rec.pts[0][0] < c24) rec.pts.shift();
   }
 
@@ -269,33 +269,52 @@ function listView() {
   return Array.from(tokens.values()).filter((r) => r.m && r.last).map((r) => view(r, newest));
 }
 
-const RANGES = { '1h': 3600e3, '6h': 6 * 3600e3, '24h': 86400e3, '7d': KEEP_MS };
+const TFS = { '1m': 60e3, '5m': 300e3, '15m': 900e3, '1h': 3600e3, '4h': 4 * 3600e3, '1d': 86400e3 };
+const MAX_CANDLES = 120;
 
-function buildSeries(rec, rangeKey) {
-  const now = Date.now();
-  const from = now - (RANGES[rangeKey] || RANGES['24h']);
+// OHLC candles from recorded prices. Volume = number of trades in the bucket.
+function buildCandles(rec, tf) {
+  const step = TFS[tf];
   const pts = rec.pts || [];
-  const firstPt = pts.length ? pts[0][0] : now;
-  let out = [];
-  for (const p of rec.hist) if (p.t >= from && p.t < firstPt && p.usd > 0) out.push([p.t, p.usd]);
-  for (const p of pts) if (p[0] >= from && p[1] > 0) out.push(p);
-  if (out.length > 240) {
-    const step = out.length / 240, r = [];
-    for (let i = 0; i < 240; i++) r.push(out[Math.floor(i * step)]);
-    r.push(out[out.length - 1]);
-    out = r;
+  const firstPt = pts.length ? pts[0][0] : Infinity;
+  const src = [];
+  for (const p of rec.hist) if (p.t < firstPt && p.usd > 0) src.push([p.t, p.usd, p.tc]);
+  for (const p of pts) if (p[1] > 0) src.push(p);
+  if (!src.length) return [];
+  const map = new Map();
+  let prevTc = src[0][2];
+  for (const [t, usd, tc] of src) {
+    const k = Math.floor(t / step) * step;
+    let c = map.get(k);
+    if (!c) { c = { t: k, o: usd, h: usd, l: usd, c: usd, v: 0 }; map.set(k, c); }
+    if (usd > c.h) c.h = usd;
+    if (usd < c.l) c.l = usd;
+    c.c = usd;
+    if (typeof tc === 'number' && typeof prevTc === 'number' && tc > prevTc) c.v += tc - prevTc;
+    if (typeof tc === 'number') prevTc = tc;
   }
-  return out;
+  const keys = Array.from(map.keys()).sort((x, y) => x - y);
+  const out = [];
+  let last = null;
+  const end = Math.floor(Date.now() / step) * step;
+  for (let k = keys[0]; k <= end; k += step) {
+    const c = map.get(k);
+    if (c) { out.push([c.t, c.o, c.h, c.l, c.c, c.v]); last = c.c; }
+    else if (last != null) out.push([k, last, last, last, last, 0]); // flat candle when nothing was recorded
+  }
+  return out.slice(-MAX_CANDLES);
 }
 
-function detailView(id, rangeKey) {
+function detailView(id, tfKey) {
   const rec = tokens.get(id);
   if (!rec || !rec.m) return null;
-  const rk = RANGES[rangeKey] ? rangeKey : '24h';
+  const tf = TFS[tfKey] ? tfKey : '5m';
   const v = view(rec, newestSet());
   return Object.assign(v, {
     desc: rec.m.desc, creator: rec.m.creator, collected: rec.m.collected, target: rec.m.target,
-    vest_max_sell_pct: rec.m.vestMax, pool: rec.m.pool, range: rk, series: buildSeries(rec, rk),
+    vest_max_sell_pct: rec.m.vestMax, pool: rec.m.pool,
+    tf, candles: buildCandles(rec, tf),
+    mc_per_usd: v.price_usd > 0 ? v.mcap / v.price_usd : 0, // multiply a price by this to get market cap
   });
 }
 
@@ -394,7 +413,7 @@ const server = http.createServer((req, res) => {
     if (p.startsWith('/api/token/')) {
       const id = decodeURIComponent(p.slice('/api/token/'.length)).toLowerCase();
       if (!LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
-      const d = detailView(id, url.searchParams.get('range'));
+      const d = detailView(id, url.searchParams.get('tf'));
       return d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not found' });
     }
     return sendJson(res, 404, { error: 'not found' });

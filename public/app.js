@@ -141,60 +141,97 @@ function render() {
 }
 
 // ── Detail sheet ────────────────────────────────────────────────────────────
-const RANGE_TABS = [['1h', '1H'], ['6h', '6H'], ['24h', '24H'], ['7d', '7D']];
+const TF_TABS = [['1m', '1m'], ['5m', '5m'], ['15m', '15m'], ['1h', '1h'], ['4h', '4h'], ['1d', 'D']];
 const SVGNS = 'http://www.w3.org/2000/svg';
 function svgEl(tag, attrs) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
-function fmtTime(t, range) {
+function fmtTime(t, tf) {
   const d = new Date(t);
-  return range === '7d' ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const dm = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return (tf === '1d') ? dm : (tf === '4h' || tf === '1h') ? dm + ' ' + hm : hm;
 }
 
-// Interactive line/area chart. Drag a finger across it to read price and time.
-function drawChart(holder, tip, series, range) {
+// Candlestick / line chart with volume bars. Touch and drag to read a candle.
+function drawChart(holder, tip, candles, tf, opts) {
   holder.textContent = '';
-  const W = 360, H = 190, L = 8, R = 8, T = 18, B = 24;
-  const pts = (series || []).filter((p) => p[1] > 0);
+  const k = opts.mcap ? (opts.k || 0) : 1;
+  const W = 360, H = 250, L = 6, R = 62, T = 14, VB = 38, B = 22;
   const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart' });
   holder.appendChild(svg);
-  if (pts.length < 2) {
+  const cs = (candles || []).map((c) => [c[0], c[1] * k, c[2] * k, c[3] * k, c[4] * k, c[5]]).filter((c) => c[4] > 0);
+  const fmtV = opts.mcap ? fmtUsd : fmtPrice;
+  if (cs.length < 2) {
     const t = svgEl('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', fill: '#8791a7', 'font-size': '13' });
-    t.textContent = 'Chart builds as prices are recorded'; svg.appendChild(t);
+    t.textContent = 'Candles build as prices are recorded'; svg.appendChild(t);
     tip.textContent = ''; return;
   }
-  const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
-  let lo = Infinity, hi = -Infinity;
-  pts.forEach((p) => { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); });
+  const slots = Math.max(cs.length, 40);
+  const plotW = W - L - R, priceBottom = H - B - VB - 6;
+  const slotW = plotW / slots, bodyW = Math.max(1.5, slotW * 0.62);
+  const x0 = L + (slots - cs.length) * slotW; // right-aligned
+  const CX = (i) => x0 + i * slotW + slotW / 2;
+  let lo = Infinity, hi = -Infinity, vmax = 0;
+  cs.forEach((c) => { lo = Math.min(lo, opts.line ? c[4] : c[3]); hi = Math.max(hi, opts.line ? c[4] : c[2]); vmax = Math.max(vmax, c[5]); });
   let span = hi - lo;
   if (!(span > 0)) { span = hi * 0.04; lo = hi - span / 2; }
-  const X = (t) => L + ((t - t0) / Math.max(1, t1 - t0)) * (W - L - R);
-  const Y = (v) => T + (1 - (v - lo) / span) * (H - T - B);
-  const up = pts[pts.length - 1][1] >= pts[0][1];
-  const col = up ? '#2ee59d' : '#ff4d6a';
-  const line = pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ' ' + Y(p[1]).toFixed(1)).join(' ');
-  const defs = svgEl('defs', {});
-  const g = svgEl('linearGradient', { id: 'gfill', x1: '0', y1: '0', x2: '0', y2: '1' });
-  g.appendChild(svgEl('stop', { offset: '0', 'stop-color': col, 'stop-opacity': '0.35' }));
-  g.appendChild(svgEl('stop', { offset: '1', 'stop-color': col, 'stop-opacity': '0' }));
-  defs.appendChild(g); svg.appendChild(defs);
-  svg.appendChild(svgEl('path', { d: line + ' L' + X(t1).toFixed(1) + ' ' + (H - B) + ' L' + X(t0).toFixed(1) + ' ' + (H - B) + ' Z', fill: 'url(#gfill)' }));
-  svg.appendChild(svgEl('path', { d: line, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-linejoin': 'round' }));
-  const lab = (x, y, txt, anchor) => { const e = svgEl('text', { x, y, fill: '#8791a7', 'font-size': '10', 'text-anchor': anchor || 'start' }); e.textContent = txt; svg.appendChild(e); };
-  lab(L, 11, 'H ' + fmtPrice(hi)); lab(W - R, 11, 'L ' + fmtPrice(Math.min.apply(null, pts.map((p) => p[1]))), 'end');
-  lab(L, H - 6, fmtTime(t0, range)); lab(W - R, H - 6, fmtTime(t1, range), 'end');
+  lo -= span * 0.06; hi += span * 0.06; span = hi - lo;
+  const Y = (v) => T + (1 - (v - lo) / span) * (priceBottom - T);
+  const UP = '#2ee59d', DN = '#ff4d6a';
+  // grid + price axis
+  for (let i = 0; i < 4; i++) {
+    const v = lo + span * (i / 3), y = Y(v);
+    svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: '#1d2433', 'stroke-width': '1' }));
+    const tx = svgEl('text', { x: W - R + 4, y: y + 3, fill: '#8791a7', 'font-size': '9' }); tx.textContent = fmtV(v); svg.appendChild(tx);
+  }
+  // volume bars
+  cs.forEach((c, i) => {
+    if (!vmax || !c[5]) return;
+    const h = Math.max(1.5, (c[5] / vmax) * (VB - 4));
+    svg.appendChild(svgEl('rect', { x: CX(i) - bodyW / 2, y: H - B - h, width: bodyW, height: h, fill: c[4] >= c[1] ? UP : DN, opacity: '0.45' }));
+  });
+  if (opts.line) {
+    const d = cs.map((c, i) => (i ? 'L' : 'M') + CX(i).toFixed(1) + ' ' + Y(c[4]).toFixed(1)).join(' ');
+    const up = cs[cs.length - 1][4] >= cs[0][4], col = up ? UP : DN;
+    const defs = svgEl('defs', {});
+    const g = svgEl('linearGradient', { id: 'gfill', x1: '0', y1: '0', x2: '0', y2: '1' });
+    g.appendChild(svgEl('stop', { offset: '0', 'stop-color': col, 'stop-opacity': '0.3' }));
+    g.appendChild(svgEl('stop', { offset: '1', 'stop-color': col, 'stop-opacity': '0' }));
+    defs.appendChild(g); svg.appendChild(defs);
+    svg.appendChild(svgEl('path', { d: d + ' L' + CX(cs.length - 1).toFixed(1) + ' ' + priceBottom + ' L' + CX(0).toFixed(1) + ' ' + priceBottom + ' Z', fill: 'url(#gfill)' }));
+    svg.appendChild(svgEl('path', { d, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-linejoin': 'round' }));
+  } else {
+    cs.forEach((c, i) => {
+      const col = c[4] >= c[1] ? UP : DN, x = CX(i);
+      svg.appendChild(svgEl('line', { x1: x, x2: x, y1: Y(c[2]), y2: Y(c[3]), stroke: col, 'stroke-width': '1' }));
+      const yo = Y(c[1]), yc = Y(c[4]);
+      svg.appendChild(svgEl('rect', { x: x - bodyW / 2, y: Math.min(yo, yc), width: bodyW, height: Math.max(1.2, Math.abs(yc - yo)), fill: col }));
+    });
+  }
+  // last price line + tag
+  const lastC = cs[cs.length - 1], ly = Y(lastC[4]), lcol = lastC[4] >= lastC[1] ? UP : DN;
+  svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: ly, y2: ly, stroke: lcol, 'stroke-width': '1', 'stroke-dasharray': '3 3' }));
+  svg.appendChild(svgEl('rect', { x: W - R + 1, y: ly - 7, width: R - 2, height: 14, rx: '3', fill: lcol }));
+  const lt = svgEl('text', { x: W - R + 4, y: ly + 3, fill: '#06080d', 'font-size': '9', 'font-weight': '700' }); lt.textContent = fmtV(lastC[4]); svg.appendChild(lt);
+  // time labels
+  [0, Math.floor(cs.length / 2), cs.length - 1].forEach((i, n) => {
+    const tx = svgEl('text', { x: CX(i), y: H - 6, fill: '#8791a7', 'font-size': '9', 'text-anchor': n === 0 ? 'start' : n === 2 ? 'end' : 'middle' });
+    tx.textContent = fmtTime(cs[i][0], tf); svg.appendChild(tx);
+  });
+  // crosshair
   const vl = svgEl('line', { y1: T, y2: H - B, stroke: '#8791a7', 'stroke-width': '1', visibility: 'hidden' });
-  const dot = svgEl('circle', { r: '4', fill: col, visibility: 'hidden' });
-  svg.appendChild(vl); svg.appendChild(dot);
-  const last = pts[pts.length - 1];
-  const showLast = () => { tip.textContent = fmtPrice(last[1]) + '  ·  ' + fmtTime(last[0], range); vl.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); };
+  svg.appendChild(vl);
+  const show = (c) => {
+    const ch = ((c[4] / c[1] - 1) * 100) || 0;
+    tip.textContent = fmtTime(c[0], tf) + '  O ' + fmtV(c[1]) + '  H ' + fmtV(c[2]) + '  L ' + fmtV(c[3]) + '  C ' + fmtV(c[4]) + '  ' + (ch >= 0 ? '+' : '') + ch.toFixed(2) + '%  Trades ' + c[5];
+  };
+  const showLast = () => { vl.setAttribute('visibility', 'hidden'); show(lastC); };
   const at = (clientX) => {
     const r = svg.getBoundingClientRect();
     const x = ((clientX - r.left) / Math.max(1, r.width)) * W;
-    let best = pts[0], bd = Infinity;
-    for (const p of pts) { const d = Math.abs(X(p[0]) - x); if (d < bd) { bd = d; best = p; } }
-    vl.setAttribute('x1', X(best[0])); vl.setAttribute('x2', X(best[0])); vl.setAttribute('visibility', 'visible');
-    dot.setAttribute('cx', X(best[0])); dot.setAttribute('cy', Y(best[1])); dot.setAttribute('visibility', 'visible');
-    tip.textContent = fmtPrice(best[1]) + '  ·  ' + fmtTime(best[0], range);
+    let i = Math.round((x - x0 - slotW / 2) / slotW);
+    i = Math.max(0, Math.min(cs.length - 1, i));
+    vl.setAttribute('x1', CX(i)); vl.setAttribute('x2', CX(i)); vl.setAttribute('visibility', 'visible');
+    show(cs[i]);
   };
   svg.addEventListener('pointerdown', (e) => at(e.clientX));
   svg.addEventListener('pointermove', (e) => at(e.clientX));
@@ -203,31 +240,41 @@ function drawChart(holder, tip, series, range) {
   showLast();
 }
 
-function chartBox(id, series, range) {
+function chartBox(id, candles, tf0, k) {
   const wrap = h('div', { class: 'chartbox' });
   const tip = h('div', { class: 'tip' });
   const holder = h('div', { class: 'chartholder' });
-  const tabsRow = h('div', { class: 'rng' });
-  let cur = range;
-  const buttons = {};
-  const mark = () => RANGE_TABS.forEach(([k]) => { buttons[k].className = 'rb' + (k === cur ? ' on' : ''); });
-  RANGE_TABS.forEach(([k, label]) => {
+  const st = { tf: tf0, line: false, mcap: false, candles, k };
+  const redraw = () => drawChart(holder, tip, st.candles, st.tf, st);
+  const tfRow = h('div', { class: 'rng' });
+  const optRow = h('div', { class: 'rng opt' });
+  const tfBtn = {};
+  const markTf = () => TF_TABS.forEach(([key]) => { tfBtn[key].className = 'rb' + (key === st.tf ? ' on' : ''); });
+  TF_TABS.forEach(([key, label]) => {
     const b = h('button', { type: 'button', class: 'rb' }, label);
     b.addEventListener('click', async () => {
-      cur = k; mark();
+      st.tf = key; markTf();
       try {
-        const r = await fetch('/api/token/' + encodeURIComponent(id) + '?range=' + k);
+        const r = await fetch('/api/token/' + encodeURIComponent(id) + '?tf=' + key);
         if (!r.ok) throw new Error();
         const j = await r.json();
-        if (cur === k) drawChart(holder, tip, j.series, k);
+        if (st.tf === key) { st.candles = j.candles; st.k = j.mc_per_usd; redraw(); }
       } catch (e) { /* keep current chart */ }
     });
-    buttons[k] = b; tabsRow.appendChild(b);
+    tfBtn[key] = b; tfRow.appendChild(b);
   });
-  wrap.appendChild(tabsRow); wrap.appendChild(tip); wrap.appendChild(holder);
-  mark(); drawChart(holder, tip, series, range);
+  const mkToggle = (label, key, onVal, offVal) => {
+    const b = h('button', { type: 'button', class: 'rb' }, offVal);
+    b.addEventListener('click', () => { st[key] = !st[key]; b.textContent = st[key] ? onVal : offVal; redraw(); });
+    optRow.appendChild(b);
+  };
+  mkToggle('type', 'line', 'Line', 'Candles');
+  mkToggle('unit', 'mcap', 'MCap', 'Price');
+  wrap.appendChild(tfRow); wrap.appendChild(optRow); wrap.appendChild(tip); wrap.appendChild(holder);
+  markTf(); redraw();
   return wrap;
 }
+
 function box(label, value, cls) { return h('div', { class: 'box' }, h('span', null, label), h('b', { class: cls || '' }, value)); }
 
 async function openDetail(id) {
@@ -244,7 +291,7 @@ async function openDetail(id) {
   sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('h2', null, t.sym), h('div', { class: 'sub' }, t.name))));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
-  sheet.appendChild(chartBox(t.id, t.series, t.range || '24h'));
+  sheet.appendChild(chartBox(t.id, t.candles, t.tf || '5m', t.mc_per_usd));
   const c = chips(t, true); if (c) sheet.appendChild(c);
   sheet.appendChild(h('div', { class: 'grid2' },
     box('PRICE IN XRS', t.price_xrs.toPrecision(4) + ' XRS'),
