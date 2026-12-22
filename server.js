@@ -313,7 +313,7 @@ function detailView(id, tfKey) {
   return Object.assign(v, {
     desc: rec.m.desc, creator: rec.m.creator, collected: rec.m.collected, target: rec.m.target,
     vest_max_sell_pct: rec.m.vestMax, pool: rec.m.pool,
-    tf, candles: buildCandles(rec, tf),
+    tf, candles: buildCandles(rec, tf), since: (rec.pts && rec.pts.length) ? rec.pts[0][0] : (rec.hist[0] ? rec.hist[0].t : null),
     mc_per_usd: v.price_usd > 0 ? v.mcap / v.price_usd : 0, // multiply a price by this to get market cap
   });
 }

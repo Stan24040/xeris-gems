@@ -65,3 +65,5 @@ main{padding:0 0 24px}
 .btn.ghost{background:var(--panel2);color:var(--txt)}
 .actions{display:flex;gap:10px;margin-top:14px}
 .actions .btn{flex:1;text-align:center}
+
+.note{font-size:11px;color:var(--mut);margin-top:6px}

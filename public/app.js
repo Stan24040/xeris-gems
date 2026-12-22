@@ -160,7 +160,7 @@ function drawChart(holder, tip, candles, tf, opts) {
   holder.appendChild(svg);
   const cs = (candles || []).map((c) => [c[0], c[1] * k, c[2] * k, c[3] * k, c[4] * k, c[5]]).filter((c) => c[4] > 0);
   const fmtV = opts.mcap ? fmtUsd : fmtPrice;
-  if (cs.length < 2) {
+  if (cs.length < 1) {
     const t = svgEl('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', fill: '#8791a7', 'font-size': '13' });
     t.textContent = 'Candles build as prices are recorded'; svg.appendChild(t);
     tip.textContent = ''; return;
@@ -240,11 +240,14 @@ function drawChart(holder, tip, candles, tf, opts) {
   showLast();
 }
 
-function chartBox(id, candles, tf0, k) {
+function chartBox(id, candles, tf0, k, since) {
   const wrap = h('div', { class: 'chartbox' });
   const tip = h('div', { class: 'tip' });
   const holder = h('div', { class: 'chartholder' });
   const st = { tf: tf0, line: false, mcap: false, candles, k };
+  const note = h('div', { class: 'note' });
+  const setNote = (t) => { note.textContent = t ? 'Prices recorded since ' + new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '. History grows over time.' : ''; };
+  setNote(since);
   const redraw = () => drawChart(holder, tip, st.candles, st.tf, st);
   const tfRow = h('div', { class: 'rng' });
   const optRow = h('div', { class: 'rng opt' });
@@ -258,7 +261,7 @@ function chartBox(id, candles, tf0, k) {
         const r = await fetch('/api/token/' + encodeURIComponent(id) + '?tf=' + key);
         if (!r.ok) throw new Error();
         const j = await r.json();
-        if (st.tf === key) { st.candles = j.candles; st.k = j.mc_per_usd; redraw(); }
+        if (st.tf === key) { st.candles = j.candles; st.k = j.mc_per_usd; setNote(j.since); redraw(); }
       } catch (e) { /* keep current chart */ }
     });
     tfBtn[key] = b; tfRow.appendChild(b);
@@ -270,7 +273,7 @@ function chartBox(id, candles, tf0, k) {
   };
   mkToggle('type', 'line', 'Line', 'Candles');
   mkToggle('unit', 'mcap', 'MCap', 'Price');
-  wrap.appendChild(tfRow); wrap.appendChild(optRow); wrap.appendChild(tip); wrap.appendChild(holder);
+  wrap.appendChild(tfRow); wrap.appendChild(optRow); wrap.appendChild(tip); wrap.appendChild(holder); wrap.appendChild(note);
   markTf(); redraw();
   return wrap;
 }
@@ -291,7 +294,7 @@ async function openDetail(id) {
   sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('h2', null, t.sym), h('div', { class: 'sub' }, t.name))));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
-  sheet.appendChild(chartBox(t.id, t.candles, t.tf || '5m', t.mc_per_usd));
+  sheet.appendChild(chartBox(t.id, t.candles, t.tf || '5m', t.mc_per_usd, t.since));
   const c = chips(t, true); if (c) sheet.appendChild(c);
   sheet.appendChild(h('div', { class: 'grid2' },
     box('PRICE IN XRS', t.price_xrs.toPrecision(4) + ' XRS'),
