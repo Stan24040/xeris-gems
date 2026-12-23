@@ -297,7 +297,7 @@ function ingest(id, c, st, sw) {
     sym: cleanText(st.symbol, 16), name: cleanText(st.name || st.symbol, 60),
     img: cleanImg(st.image_url), desc: cleanText(st.description, 500),
     creator: cleanText(st.creator, 60), created_slot: num(st.created_slot || c.created_slot),
-    progress: mode === 'curve' ? Math.min(100, num(st.xrs_collected) / Math.max(1, num(st.target_liquidity_xrs)) * 100) : 100,
+    progress: mode === 'curve' ? Math.max(0, Math.min(100, (1 - remain / Math.max(1, sale)) * 100)) : 100, // tokens sold / sale supply, same as the launchpad
     collected: num(st.xrs_collected) / 1e9, target: num(st.target_liquidity_xrs) / 1e9,
     vesting: !!st.vesting_enabled, vestMax: num(st.vesting_max_sell_pct),
     pool: st.dex_pool_id ? cleanText(st.dex_pool_id, 80) : null,

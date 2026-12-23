@@ -187,5 +187,5 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
 .hbody .more{display:block;margin:12px auto 4px;padding:10px 20px}
 
 .prog{display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;font-size:12px;color:var(--mut);font-weight:600;letter-spacing:.02em}
-.prog b{color:#2ee59d;font-size:14px;font-weight:800}
+.prog b{color:#fff;font-size:14px;font-weight:800}
 .prog+.bar{margin-top:6px}

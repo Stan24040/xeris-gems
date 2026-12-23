@@ -401,7 +401,7 @@ async function openDetail(id) {
     box('TRADES (ALL TIME)', String(t.trades)),
     box('AGE', t.age_h == null ? '—' : fmtAge(t.age_h)),
     box('1H / 6H', fmtPct(t.chg1h) + ' / ' + fmtPct(t.chg6h), pctClass(t.chg6h)),
-    box(t.status === 'curve' ? 'CURVE PROGRESS' : 'STATUS', t.status === 'curve' ? t.progress.toFixed(1) + '% (' + Math.round(t.collected).toLocaleString() + ' / ' + Math.round(t.target).toLocaleString() + ' XRS)' : (STATUS[t.status] || t.status))));
+    box(t.status === 'curve' ? 'CURVE PROGRESS' : 'STATUS', t.status === 'curve' ? t.progress.toFixed(1) + '% (' + Math.round(Math.max(0, t.target - t.collected)).toLocaleString() + ' XRS to DEX)' : (STATUS[t.status] || t.status))));
   if (t.ath) {
     const a = t.ath, ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
     sheet.appendChild(h('div', { class: 'grid2' },
