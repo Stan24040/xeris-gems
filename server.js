@@ -168,6 +168,9 @@ async function updateXrsNode() {
       xrsSupply.circ = num(sp.circulating_raw) / dec;
       if (mn && num(mn.genesis_allocation_raw) > 0 && num(mn.emission_cap_raw) > 0) xrsSupply.total = (num(mn.genesis_allocation_raw) + num(mn.emission_cap_raw)) / dec;
       xrsSupply.src = 'node';
+      xrsNode.accounts = num(j.coverage && j.coverage.native_accounts) || xrsNode.accounts || 0;
+      xrsNode.company = (j.policy && Array.isArray(j.policy.company_wallets) ? j.policy.company_wallets : []).filter((c) => c && ADDR_RE.test(c.address)).map((c) => ({ address: c.address, role: String(c.role || '').slice(0, 80) }));
+      xrsNode.proposers = (Array.isArray(j.blocks) ? j.blocks : []).map((b) => b && b.proposer).filter((a) => ADDR_RE.test(a));
       xrsNode.mining = mn ? { mined: num(mn.total_mined_raw) / dec, cap: num(mn.emission_cap_raw) / dec, reward: num(mn.current_block_reward_xrs), wrapped: num(sp.wrapped_supply_raw) / dec } : null;
     }
   } catch (e) { /* keep the last values */ }
@@ -628,26 +631,99 @@ function otherLaunches(rec) {
   return out.slice(0, 12);
 }
 
-// Holders of one token, read from the node (cached for a minute). Balances come as raw 9-decimal numbers.
+// ── Holders ─────────────────────────────────────────────────────────────────
+// The node lists holders ordered by address (not balance), 100 or so per page, so every page is read and ranked here.
+async function fetchHolders(tokenId) {
+  const rows = [];
+  let after = '', count = null;
+  for (let page = 0; page < 30; page++) {
+    const q = '?limit=100' + (after ? '&after=' + encodeURIComponent(after) : '');
+    let j;
+    try { j = await getJson(RPC + '/v2/token/' + encodeURIComponent(tokenId) + '/holders' + q, 10000); }
+    catch (e) { if (page === 0) j = await getJson(RPC + '/v2/token/' + encodeURIComponent(tokenId) + '/holders', 10000); else break; }
+    for (const x of (Array.isArray(j && j.holders) ? j.holders : [])) rows.push({ a: String(x.address || ''), raw: num(x.balance) });
+    if (count == null && Number.isFinite(Number(j && j.holder_count))) count = Number(j.holder_count);
+    after = j && j.next_after ? String(j.next_after) : '';
+    if (!after) break;
+  }
+  return { rows: rows.filter((x) => ADDR_RE.test(x.a) && x.raw > 0), count: count == null ? rows.length : count };
+}
 const holdersCache = new Map();
-async function holdersView(id) {
-  const rec = tokens.get(id);
+const tokenHolderAddrs = new Map(); // token id -> addresses (feeds the native XRS ranking)
+async function holdersView(id, kind) {
+  const isXrs = id === 'xrs';
+  if (isXrs && kind !== 'wrapped') return nativeTopView();
+  const rec = isXrs ? { m: { tokenId: 'xrs_native', total: xrsNode.mining && xrsNode.mining.wrapped > 0 ? xrsNode.mining.wrapped * 1e9 : 0, creator: '' } } : tokens.get(id);
   if (!rec || !rec.m || !rec.m.tokenId) return null;
-  const hit = holdersCache.get(id);
+  const ck = id + (isXrs ? ':w' : '');
+  const hit = holdersCache.get(ck);
   if (hit && Date.now() - hit.t < 60000) return hit.v;
-  const j = await getJson(RPC + '/v2/token/' + encodeURIComponent(rec.m.tokenId) + '/holders', 10000);
-  const list = Array.isArray(j && j.holders) ? j.holders : [];
+  const r = await fetchHolders(rec.m.tokenId);
   const total = rec.m.total > 0 ? rec.m.total : 0;
-  const rows = list.map((x) => ({ a: String(x.address || ''), raw: num(x.balance) })).filter((x) => ADDR_RE.test(x.a) && x.raw > 0).sort((p, q) => q.raw - p.raw);
+  r.rows.sort((p, q) => q.raw - p.raw);
+  tokenHolderAddrs.set(id, r.rows.map((x) => x.a));
   const v = {
-    count: Number.isFinite(Number(j.holder_count)) ? Number(j.holder_count) : rows.length,
+    count: r.count,
     supply: total / 1e9,
-    holders: rows.slice(0, 50).map((x) => ({ a: x.a, bal: x.raw / 1e9, pct: total > 0 ? x.raw / total * 100 : null, dev: x.a === rec.m.creator })),
+    holders: r.rows.slice(0, 50).map((x) => ({ a: x.a, bal: x.raw / 1e9, pct: total > 0 ? x.raw / total * 100 : null, dev: x.a === rec.m.creator })),
     t: Date.now(),
   };
-  holdersCache.set(id, { t: Date.now(), v });
+  holdersCache.set(ck, { t: Date.now(), v });
   if (holdersCache.size > 150) holdersCache.delete(holdersCache.keys().next().value);
   return v;
+}
+
+// Native XRS balances. The node has no list of native holders, so the wallets the screener has seen
+// (token holders, traders, producers, company wallets) are read one by one and ranked.
+const nativeBal = new Map(); // address -> { raw, t }
+const nativeState = { running: false, last: 0 };
+function knownAddrs() {
+  const set = new Set();
+  for (const arr of tokenHolderAddrs.values()) for (const a of arr) set.add(a);
+  for (const arr of tradesMem.values()) for (const x of arr) if (ADDR_RE.test(x.w)) set.add(x.w);
+  for (const r of tokens.values()) if (r.m && ADDR_RE.test(r.m.creator)) set.add(r.m.creator);
+  for (const a of xrsNode.proposers || []) set.add(a);
+  for (const a of xrsNode.wrappedAddrs || []) set.add(a);
+  return Array.from(set);
+}
+async function refreshNative() {
+  if (nativeState.running) return;
+  nativeState.running = true;
+  try {
+    // make sure token holders are known for every token (one pass at a time, spread over polls)
+    let n = 0;
+    for (const [id, r] of tokens) {
+      if (!r.m || !r.m.tokenId || tokenHolderAddrs.has(id) || n >= 12) continue;
+      n++;
+      try { const f = await fetchHolders(r.m.tokenId); tokenHolderAddrs.set(id, f.rows.map((x) => x.a)); } catch (e) { /* later */ }
+    }
+    if (!xrsNode.wrappedAddrs) { try { const f = await fetchHolders('xrs_native'); xrsNode.wrappedAddrs = f.rows.map((x) => x.a); } catch (e) { /* later */ } }
+    const list = knownAddrs().filter((a) => { const h = nativeBal.get(a); return !h || Date.now() - h.t > 600e3; }).slice(0, 500);
+    let i = 0;
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      while (i < list.length) {
+        const a = list[i++];
+        try { const j = await getJson(RPC + '/v2/account/' + encodeURIComponent(a), 8000); const raw = num(j && j.data && j.data.balance); nativeBal.set(a, { raw, t: Date.now() }); } catch (e) { /* skip */ }
+      }
+    }));
+    nativeState.last = Date.now();
+  } catch (e) { console.log('[native] ' + e.message); }
+  finally { nativeState.running = false; }
+}
+function nativeTopView() {
+  const company = new Map((xrsNode.company || []).map((c) => [c.address, c.role]));
+  const rows = [];
+  for (const [a, h] of nativeBal) if (h.raw > 0 && !company.has(a)) rows.push({ a, raw: h.raw });
+  rows.sort((p, q) => q.raw - p.raw);
+  const circ = xrsSupply.circ > 0 ? xrsSupply.circ * 1e9 : 0;
+  return {
+    count: xrsNode.accounts || nativeBal.size,
+    supply: circ / 1e9,
+    seen: nativeBal.size,
+    native: true,
+    holders: rows.slice(0, 50).map((x) => ({ a: x.a, bal: x.raw / 1e9, pct: circ > 0 ? x.raw / circ * 100 : null, usd: xrsUsd > 0 ? x.raw / 1e9 * xrsUsd : null, dev: false })),
+    t: Date.now(),
+  };
 }
 
 async function detailView(id, tfKey) {
@@ -811,6 +887,7 @@ async function poll() {
     await runPool(ids, 8, loadToken);
     updatedAt = Date.now();
     scanTrades().catch(() => {});
+    refreshNative().catch(() => {});
     console.log('[poll] ok, tokens: ' + tokens.size + ', xrsUsd: ' + xrsUsd.toFixed(6));
   } catch (e) {
     console.log('[poll] failed: ' + e.message);
@@ -1138,8 +1215,8 @@ const server = http.createServer((req, res) => {
     }
     if (p.startsWith('/api/holders/')) {
       const id = decodeURIComponent(p.slice('/api/holders/'.length)).toLowerCase();
-      if (!LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
-      holdersView(id).then((d) => (d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not found' }))).catch(() => sendJson(res, 502, { error: 'Holders are not available right now' }));
+      if (id !== 'xrs' && !LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
+      holdersView(id, url.searchParams.get('kind')).then((d) => (d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not found' }))).catch(() => sendJson(res, 502, { error: 'Holders are not available right now' }));
       return;
     }
     if (p.startsWith('/api/token/')) {

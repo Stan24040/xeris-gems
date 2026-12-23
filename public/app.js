@@ -442,7 +442,8 @@ function copyChip(text) {
 }
 function irow(label, value) { return h('div', { class: 'irow' }, h('span', { class: 'il' }, label), h('span', { class: 'iv' }, value)); }
 
-function holdersBox(t, sym, withHolders) {
+function holdersBox(t, sym, withHolders, hname) {
+  hname = hname || 'Holders';
   const wrap = h('div', { class: 'holders' });
   const tabs = h('div', { class: 'tabs' });
   const body = h('div', { class: 'hbody' }, h('div', { class: 'note' }, 'Loading…'));
@@ -468,29 +469,36 @@ function holdersBox(t, sym, withHolders) {
       body.appendChild(h('div', { class: 'note' }, 'Trades are read from the chain as blocks arrive. Sizes and values are estimates at the price when the trade happened.'));
     } catch (e) { if (cur === 'trades') { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Trades are not available right now.')); } }
   }
-  async function loadHolders() {
+  async function loadHolders(kind) {
     try {
-      const r = await fetch('/api/holders/' + encodeURIComponent(t.id)); if (!r.ok) throw new Error();
+      const r = await fetch('/api/holders/' + encodeURIComponent(t.id) + (kind === 'wrapped' ? '?kind=wrapped' : '')); if (!r.ok) throw new Error();
       const d = await r.json();
-      holdersLabel = 'Holders (' + Number(d.count).toLocaleString() + ')'; if (tabBtn.holders) tabBtn.holders.textContent = holdersLabel;
-      if (cur !== 'holders') return;
+      const tb = kind === 'wrapped' ? tabBtn.wrapped : tabBtn.holders; if (tb) tb.textContent = (kind === 'wrapped' ? 'wXRS holders' : hname) + ' (' + Number(d.count).toLocaleString() + ')';
+      if (cur !== (kind === 'wrapped' ? 'wrapped' : 'holders')) return;
       body.textContent = '';
       if (!d.holders.length) { body.appendChild(h('div', { class: 'note' }, 'No holders yet.')); return; }
       d.holders.forEach((x, i) => {
         const a = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short(x.a)); copyAddr(x.a, a);
         body.appendChild(h('div', { class: 'hrow' }, h('span', { class: 'hn' }, String(i + 1)), a, x.dev ? h('span', { class: 'tag' }, 'Dev') : null,
-          h('span', { class: 'hp' }, x.pct == null ? '' : x.pct.toFixed(x.pct < 0.1 ? 3 : 2) + '%'), h('span', { class: 'hb' }, fmtCompact(x.bal))));
+          h('span', { class: 'hp' }, x.pct == null ? '' : x.pct.toFixed(x.pct < 0.1 ? 3 : 2) + '%'), h('span', { class: 'hb' }, fmtCompact(x.bal) + (x.usd ? ' · ' + fmtUsd(x.usd) : ''))));
       });
-      if (d.count > d.holders.length) body.appendChild(h('div', { class: 'note' }, 'Showing the top ' + d.holders.length + ' holders. Balances come from the Xeris node and may include the bonding curve and pool wallets.'));
+      if (t.id === 'xrs' && kind === 'wrapped') body.appendChild(h('div', { class: 'note' }, 'Holders of wrapped XRS (wXRS), straight from the Xeris node.'));
+      if (d.native) body.appendChild(h('div', { class: 'note' }, 'The node has no list of native holders, so this ranks the ' + d.seen + ' wallets the screener has seen (of ' + Number(d.count).toLocaleString() + ' accounts). Company wallets are left out, as in the circulating supply. Shares are of the circulating supply.'));
+      if (!d.native && d.count > d.holders.length) body.appendChild(h('div', { class: 'note' }, 'Showing the top ' + d.holders.length + ' holders. Balances come from the Xeris node and may include the bonding curve and pool wallets.'));
     } catch (e) { if (cur === 'holders') { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Holders are not available right now.')); } }
   }
-  const show = (k) => { cur = k; mark(); body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Loading…')); if (k === 'trades') loadTrades(); else loadHolders(); };
+  const show = (k) => { cur = k; mark(); body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Loading…')); if (k === 'trades') loadTrades(); else loadHolders(k); };
   const mk = (k, label) => { const b = h('button', { type: 'button', class: 'rb' }, label); b.addEventListener('click', () => show(k)); tabBtn[k] = b; tabs.appendChild(b); };
   mk('trades', 'Trades');
-  if (withHolders) mk('holders', 'Holders');
+  if (withHolders) mk('holders', hname);
+  if (withHolders && t.id === 'xrs') mk('wrapped', 'wXRS holders');
   wrap.appendChild(tabs); wrap.appendChild(body);
   show('trades');
-  if (withHolders) { fetch('/api/holders/' + encodeURIComponent(t.id)).then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && tabBtn.holders) { tabBtn.holders.textContent = 'Holders (' + Number(d.count).toLocaleString() + ')'; } }).catch(() => {}); }
+  if (withHolders) {
+    const lab = (k, name, q) => fetch('/api/holders/' + encodeURIComponent(t.id) + q).then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && tabBtn[k]) tabBtn[k].textContent = name + ' (' + Number(d.count).toLocaleString() + ')'; }).catch(() => {});
+    lab('holders', hname, '');
+    if (t.id === 'xrs') lab('wrapped', 'wXRS holders', '?kind=wrapped');
+  }
   timer = setInterval(() => { if (!wrap.isConnected || openId !== t.id) { clearInterval(timer); return; } if (cur === 'trades') loadTrades(); }, 15000);
   return wrap;
 }
@@ -575,7 +583,7 @@ async function openXrs() {
     if (n.txs) nb.push(box('TRANSACTIONS', n.txs.toLocaleString()));
   }
   sheet.appendChild(h('div', { class: 'grid2' }, boxes));
-  sheet.appendChild(holdersBox({ id: 'xrs' }, 'XRS', false));
+  sheet.appendChild(holdersBox({ id: 'xrs' }, 'XRS', true, 'Holders'));
   if (nb.length) { sheet.appendChild(h('div', { class: 'note' }, 'Network')); sheet.appendChild(h('div', { class: 'grid2' }, nb)); }
   const bits = ['Price is the XRS/xUSDC pool on the Xeris DEX.'];
   if (t.vol_src !== 'node') bits.push('Volume is estimated from pool movement.');
