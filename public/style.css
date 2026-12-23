@@ -162,3 +162,24 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
 .up{text-shadow:0 0 18px rgba(39,232,160,.25)}.down{text-shadow:0 0 18px rgba(255,84,112,.2)}
 .adm .card{background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.015));border-color:rgba(255,255,255,.08)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ── Site footer and document pages ───────────────────────────────────────── */
+.sitefoot{display:flex;flex-direction:column;gap:22px;padding:8px 0 4px;color:var(--mut)}
+.sf-name{display:flex;align-items:center;gap:10px;font-weight:800;font-size:17px;color:var(--txt);letter-spacing:-.02em}
+.sf-brand p{margin:10px 0 12px;font-size:13px;line-height:1.55;max-width:46ch}
+.sf-cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.sf-col{display:flex;flex-direction:column;gap:10px}
+.sf-col h4{margin:0 0 2px;font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--txt)}
+.sf-col a{color:var(--mut);text-decoration:none;font-size:14px;font-weight:500}
+.sf-col a:hover,.sf-col a:active{color:var(--txt)}
+.sf-copy{margin:0;padding-top:14px;border-top:1px solid rgba(255,255,255,.07);font-size:12px}
+.brand{color:var(--txt);text-decoration:none}
+.doc{max-width:720px;margin:0 auto;padding:22px 18px 30px}
+.doc h1{font-size:30px;letter-spacing:-.03em;margin:8px 0 6px}
+.doc h2{font-size:18px;margin:26px 0 6px;letter-spacing:-.015em}
+.doc h3{font-size:15px;margin:16px 0 4px}
+.doc p,.doc li{color:#c4cde2;line-height:1.65;font-size:15px}
+.doc .lead{color:var(--mut);font-size:16px}
+.doc ul{padding-left:20px}
+.doc a{color:#7ab0ff}
+.doc code{background:rgba(255,255,255,.08);padding:2px 6px;border-radius:6px;font-size:13px}

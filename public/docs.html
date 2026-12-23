@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Docs | GemTools GEMDEX</title>
+<meta name="description" content="How GEMDEX reads Xeris data, what the numbers mean, and answers to common questions.">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><img class="logo" src="/logo.png" alt="" width="32" height="32"><span>GEMDEX</span></a>
+  <a class="btn ghost" href="/">Back to screener</a>
+</header>
+<main class="doc">
+<h1>Docs</h1>
+<p class="lead">GEMDEX reads the Xeris blockchain directly and shows launchpad tokens, DEX pairs and the XRS coin in one place. This page explains what the numbers mean.</p>
+<h2>Where the data comes from</h2>
+<p>Everything is read from the public Xeris mainnet node: launchpad contracts, DEX pools, blocks, token holders and supply. The site refreshes about every 45 seconds and keeps its own price snapshots for 7 days.</p>
+<h2>Price and market cap</h2>
+<ul>
+<li><b>Bonding curve tokens:</b> price comes from the curve's reserves. Market cap is the tokens sold so far times the price.</li>
+<li><b>Graduated tokens:</b> price comes from the token's pool on the Xeris DEX. Market cap is the total supply times the price.</li>
+<li><b>XRS:</b> price comes from the XRS / xUSDC pool. Market cap uses the circulating supply reported by the node. Fully diluted uses the total supply.</li>
+</ul>
+<h2>Charts</h2>
+<p>Charts are built from the site's own snapshots, so history starts from when the site first saw a token and grows over time. For tokens first seen before the site stored supply data, older market cap points are estimated, and the chart says so. ATH is the highest price this site has recorded, not necessarily the highest ever on chain.</p>
+<h2>Trades and holders</h2>
+<p>Trades are read from confirmed blocks as they arrive. Sell sizes come from the amount sold. Buy sizes come from the XRS spent. The other side and the dollar value are estimates at the price at that moment. Failed transactions are ignored. Holders are read from the node and ranked by balance. Bonding curve and pool wallets can appear in the list. For XRS, the node has no list of native holders, so the list ranks the wallets the site has seen, and the wXRS tab shows holders of wrapped XRS.</p>
+<h2>Gem Finder</h2>
+<p>The Gem Finder score is a screening aid built from activity, curve progress, age and risk signals such as sell limits. It is not a rating and not a prediction.</p>
+<h2>Socials and banners</h2>
+<p>Anyone can send a token's website, X and Telegram links, and a banner picture, from the token page. Submissions are reviewed before they appear. Only the owner of this site can approve or edit them, so a submission being shown does not mean the project is verified.</p>
+<h2>Links you can share</h2>
+<p>Open a token directly with its contract address, for example <code>gems.gemdexinfo.com/#contract-id</code>. The XRS page is <code>gems.gemdexinfo.com/#xrs</code>.</p>
+<h2 id="faq">FAQ</h2>
+<h3>Why is a token missing?</h3>
+<p>The site lists Xeris launchpad tokens. A token appears after the next refresh once it exists on chain.</p>
+<h3>Why are volume and changes empty on a new token?</h3>
+<p>They are built from the site's own snapshots, so they fill in over the first hours.</p>
+<h3>Why does a trade size differ from my wallet?</h3>
+<p>Some sizes are estimates. The node does not record the exact amount received on every trade.</p>
+<h3>Can I trade here?</h3>
+<p>No. GEMDEX only shows data. Trading is done in the Xeris DEX or the <a href="https://t.me/XerisTradingBot" target="_blank" rel="noopener noreferrer">GemTools trading bot</a> on Telegram.</p>
+<h3>How do I report a wrong link or a problem?</h3>
+<p>Message us on <a href="https://t.me/Gemtools01" target="_blank" rel="noopener noreferrer">Telegram</a>.</p>
+
+</main>
+<footer class="foot">
+<div class="sitefoot">
+  <div class="sf-brand">
+    <div class="sf-name"><img class="logo" src="/logo.png" alt="" width="28" height="28"><span>GemTools</span></div>
+    <p>GEMDEX is the live token screener for the Xeris blockchain, with a Telegram trading bot built to go with it.</p>
+    <div class="socs">
+      <a class="soc" href="https://x.com/GemtoolsX" target="_blank" rel="noopener noreferrer" aria-label="GemTools on X" title="X"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" fill="currentColor"/></svg></a>
+      <a class="soc" href="https://t.me/Gemtools01" target="_blank" rel="noopener noreferrer" aria-label="GemTools on Telegram" title="Telegram"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M21.9 4.3L2.7 11.7c-1.3.5-1.3 1.3-.2 1.6l4.9 1.5 1.9 5.8c.2.6.1.8.7.8.5 0 .7-.2 1-.5l2.4-2.3 5 3.7c.9.5 1.6.2 1.8-.9l3.3-15.6c.3-1.4-.5-2-1.6-1.5z" fill="currentColor"/></svg></a>
+    </div>
+  </div>
+  <div class="sf-cols">
+    <div class="sf-col"><h4>Resources</h4>
+      <a href="/docs">Docs</a><a href="/docs#faq">FAQ</a>
+      <a href="https://t.me/XerisTradingBot" target="_blank" rel="noopener noreferrer">Trading bot</a>
+      <a href="https://dex.xerisweb.com" target="_blank" rel="noopener noreferrer">Xeris DEX</a>
+      <a href="https://explorer.xerisweb.com" target="_blank" rel="noopener noreferrer">Explorer</a></div>
+    <div class="sf-col"><h4>Legal</h4>
+      <a href="/terms">Terms of Service</a><a href="/privacy">Privacy Policy</a><a href="/terms#disclaimer">Disclaimer</a>
+      <a href="https://t.me/Gemtools01" target="_blank" rel="noopener noreferrer">Contact</a></div>
+  </div>
+  <p class="sf-copy">&copy; 2026 GemTools. Data is read from Xeris mainnet. Not financial advice.</p>
+</div>
+</footer>
+</body>
+</html>
