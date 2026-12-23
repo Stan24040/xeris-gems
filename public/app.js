@@ -189,6 +189,7 @@ function row(t) {
   if (t.status === 'curve') {
     const fill = h('i');
     fill.style.width = Math.min(100, Math.max(1, t.progress)) + '%';
+    el.appendChild(h('div', { class: 'prog' }, h('span', null, 'Curve progress'), h('b', null, t.progress.toFixed(1) + '%')));
     el.appendChild(h('div', { class: 'bar', title: t.progress.toFixed(1) + '% to DEX' }, fill));
   }
   const c = chips(t, true);
