@@ -106,3 +106,59 @@ main{padding:0 0 24px}
 .mini{border:0;border-radius:8px;padding:4px 9px;font-size:12px;font-weight:700;background:var(--panel2);color:var(--txt);cursor:pointer}
 .iv .chips{justify-content:flex-end}
 .iv .chip{border:0;cursor:pointer}
+
+/* ── Pro theme: depth, crisp type, glass panels ───────────────────────────── */
+:root{--bg:#070a12;--panel:#0f1420;--panel2:#161d2d;--line:rgba(255,255,255,.08);--txt:#f4f7fc;--mut:#9aa6c0;--up:#27e8a0;--down:#ff5470;--acc:#3a74ff;--gem:#ffc247;--glow:rgba(58,116,255,.35)}
+html{-webkit-text-size-adjust:100%}
+html,body{background:var(--bg);font-family:Inter,"SF Pro Text",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;font-feature-settings:"tnum" 1,"cv11" 1,"ss01" 1;letter-spacing:-.005em}
+body{position:relative;min-height:100vh}
+body::before{content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;background:
+radial-gradient(900px 520px at 8% -8%,rgba(58,116,255,.24),transparent 62%),
+radial-gradient(700px 480px at 108% 12%,rgba(39,232,160,.12),transparent 60%),
+radial-gradient(800px 520px at 50% 118%,rgba(120,80,255,.16),transparent 62%),
+#070a12}
+body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.9;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='44' height='44'><path d='M44 0H0V44' fill='none' stroke='rgba(160,185,255,0.06)' stroke-width='1'/></svg>");-webkit-mask-image:radial-gradient(ellipse 120% 70% at 50% 0%,#000 25%,transparent 78%);mask-image:radial-gradient(ellipse 120% 70% at 50% 0%,#000 25%,transparent 78%)}
+.top{background:rgba(7,10,18,.72);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);border-bottom:1px solid transparent;border-image:linear-gradient(90deg,transparent,rgba(120,160,255,.45),rgba(39,232,160,.35),transparent) 1}
+.brand{font-weight:800;font-size:18px;letter-spacing:-.02em}
+.brand span{background:linear-gradient(180deg,#fff,#b9c6e6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo{box-shadow:0 0 0 1px rgba(255,255,255,.1),0 6px 22px var(--glow)}
+.xrs{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:999px;padding:6px 12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.xrs b{font-weight:800}
+#q{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+#q:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(58,116,255,.25)}
+.tab,.rb{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);font-weight:700;letter-spacing:.01em}
+.tab.on,.rb.on{background:linear-gradient(180deg,#4d84ff,#2f63e8);border-color:#5b8cff;color:#fff;box-shadow:0 6px 18px var(--glow),inset 0 1px 0 rgba(255,255,255,.28)}
+.tab.gemtab.on{background:linear-gradient(180deg,#ffd067,#f0a91f);border-color:#ffd067;color:#1a1300;box-shadow:0 6px 18px rgba(255,194,71,.3),inset 0 1px 0 rgba(255,255,255,.4)}
+.row{margin:10px 12px;padding:14px;border:1px solid rgba(255,255,255,.07);border-radius:16px;background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.015));box-shadow:0 8px 24px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.05);transition:border-color .15s,transform .15s}
+.row:hover{border-color:rgba(120,160,255,.35)}
+.row:active{background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.03));transform:scale(.995)}
+.sym{font-size:18px;font-weight:800;letter-spacing:-.02em}
+.sub{color:var(--mut);font-weight:500}
+.av{background:linear-gradient(145deg,#1b2540,#0f1526);border:1px solid rgba(255,255,255,.1);color:#cdd7ef;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.stats,.box,.holders,.info,.ca,.chartholder{background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.018));border:1px solid rgba(255,255,255,.07);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.stats{border-radius:13px}
+.cell b,.box b{font-weight:800;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.cell span,.box span,.ititle{font-weight:700;letter-spacing:.09em;font-size:10.5px;text-transform:uppercase;color:#8c99b6}
+.cell{border-right:1px solid rgba(255,255,255,.06)}
+.tag{background:rgba(255,255,255,.07);font-weight:800;letter-spacing:.08em;border:1px solid rgba(255,255,255,.06)}
+.age{font-weight:800}
+.bar{background:rgba(255,255,255,.07);height:7px}
+.bar i{background:linear-gradient(90deg,#3a74ff,#27e8a0);box-shadow:0 0 12px rgba(39,232,160,.45)}
+.chip{font-weight:800;letter-spacing:.02em}
+.modal{background:rgba(3,5,10,.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.sheet{background:linear-gradient(180deg,#0e1424,#080b14 40%);border:1px solid rgba(255,255,255,.1);border-bottom:0;box-shadow:0 -20px 60px rgba(0,0,0,.6),0 -1px 0 rgba(120,160,255,.35);border-radius:22px 22px 0 0}
+.sheet h2{font-size:24px;font-weight:800;letter-spacing:-.025em}
+.x{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08)}
+.big{font-size:34px;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums;background:linear-gradient(180deg,#fff,#c8d3ee);-webkit-background-clip:text;background-clip:text;color:transparent}
+.btn{background:linear-gradient(180deg,#4d84ff,#2f63e8);box-shadow:0 8px 22px var(--glow),inset 0 1px 0 rgba(255,255,255,.28);letter-spacing:.01em}
+.btn.ghost{background:rgba(255,255,255,.07);box-shadow:none;border:1px solid rgba(255,255,255,.09)}
+.mini{background:rgba(255,255,255,.09)}
+.soc{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08)}
+.hrow,.trow,.irow{border-top:1px solid rgba(255,255,255,.06)}
+.ha{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:600}
+.hb{font-variant-numeric:tabular-nums}
+.banner{border:1px solid rgba(255,255,255,.1);box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.foot{border-top:1px solid rgba(255,255,255,.06)}
+.up{text-shadow:0 0 18px rgba(39,232,160,.25)}.down{text-shadow:0 0 18px rgba(255,84,112,.2)}
+.adm .card{background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.015));border-color:rgba(255,255,255,.08)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
