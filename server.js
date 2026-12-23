@@ -984,6 +984,8 @@ const STATIC = {
   '/admin.js': ['admin.js', 'application/javascript; charset=utf-8'],
   '/logo.png': ['logo.png', 'image/png'],
   '/xrs.png': ['xrs.png', 'image/png'],
+  '/ari-logo.png': ['ari-logo.png', 'image/png'],
+  '/ari-banner.jpg': ['ari-banner.jpg', 'image/jpeg'],
   '/docs': ['docs.html', 'text/html; charset=utf-8'],
   '/terms': ['terms.html', 'text/html; charset=utf-8'],
   '/privacy': ['privacy.html', 'text/html; charset=utf-8'],
