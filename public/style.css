@@ -183,3 +183,5 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
 .doc ul{padding-left:20px}
 .doc a{color:#7ab0ff}
 .doc code{background:rgba(255,255,255,.08);padding:2px 6px;border-radius:6px;font-size:13px}
+
+.hbody .more{display:block;margin:12px auto 4px;padding:10px 20px}

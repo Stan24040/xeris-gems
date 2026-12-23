@@ -448,7 +448,7 @@ function holdersBox(t, sym, withHolders, hname) {
   const tabs = h('div', { class: 'tabs' });
   const body = h('div', { class: 'hbody' }, h('div', { class: 'note' }, 'Loading…'));
   const tabBtn = {};
-  let cur = 'trades', timer = null, holdersLabel = 'Holders';
+  let cur = 'trades', timer = null, holdersLabel = 'Holders', tshown = 10;
   const ago = (ms) => { const m = Math.max(0, Math.floor((Date.now() - ms) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.floor(m / 60) + 'h ago' : Math.floor(m / 1440) + 'd ago'; };
   const short = (a) => a.slice(0, 4) + '…' + a.slice(-4);
   const copyAddr = (a, span) => span.addEventListener('click', () => { try { navigator.clipboard.writeText(a); const o = span.textContent; span.textContent = 'Copied'; setTimeout(() => { span.textContent = o; }, 1200); } catch (e) {} });
@@ -460,12 +460,17 @@ function holdersBox(t, sym, withHolders, hname) {
       if (cur !== 'trades') return;
       body.textContent = '';
       if (!d.trades.length) { body.appendChild(h('div', { class: 'note' }, 'No trades recorded yet. New trades appear here within a minute.')); return; }
-      d.trades.forEach((x) => {
+      d.trades.slice(0, tshown).forEach((x) => {
         const w = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short(x.w)); copyAddr(x.w, w);
         body.appendChild(h('div', { class: 'trow' },
           h('div', { class: 'tl' }, w, h('div', { class: x.side === 'buy' ? 'up' : 'down' }, (x.side === 'buy' ? 'Bought ' : 'Sold ') + ago(x.t))),
           h('div', { class: 'tr' }, h('b', null, fmtCompact(x.tok) + ' ' + sym), h('div', { class: 'mut' }, '≈ ' + fmtUsd(x.usd) + (x.xrs > 0 && t.id !== 'xrs' ? ' · ' + fmtCompact(x.xrs) + ' XRS' : '')))));
       });
+      if (d.trades.length > tshown) {
+        const mb = h('button', { type: 'button', class: 'rb more' }, 'Show earlier trades');
+        mb.addEventListener('click', () => { tshown += 15; loadTrades(); });
+        body.appendChild(mb);
+      }
       body.appendChild(h('div', { class: 'note' }, 'Trades are read from the chain as blocks arrive. Sizes and values are estimates at the price when the trade happened.'));
     } catch (e) { if (cur === 'trades') { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Trades are not available right now.')); } }
   }
