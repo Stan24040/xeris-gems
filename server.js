@@ -986,6 +986,11 @@ const STATIC = {
   '/xrs.png': ['xrs.png', 'image/png'],
   '/ari-logo.png': ['ari-logo.png', 'image/png'],
   '/ari-banner.jpg': ['ari-banner.jpg', 'image/jpeg'],
+  '/fonts/inter-400.woff': ['fonts/inter-400.woff', 'font/woff'],
+  '/fonts/inter-500.woff': ['fonts/inter-500.woff', 'font/woff'],
+  '/fonts/inter-600.woff': ['fonts/inter-600.woff', 'font/woff'],
+  '/fonts/inter-700.woff': ['fonts/inter-700.woff', 'font/woff'],
+  '/fonts/inter-800.woff': ['fonts/inter-800.woff', 'font/woff'],
   '/docs': ['docs.html', 'text/html; charset=utf-8'],
   '/tokenomics': ['tokenomics.html', 'text/html; charset=utf-8'],
   '/terms': ['terms.html', 'text/html; charset=utf-8'],
@@ -1002,7 +1007,7 @@ const SEC = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 };
 
 const hits = new Map();
@@ -1244,7 +1249,7 @@ const server = http.createServer((req, res) => {
   }
   const f = STATIC[p];
   if (f && files[p]) {
-    res.writeHead(200, Object.assign({ 'Content-Type': f[1], 'Cache-Control': 'public, max-age=300' }, SEC));
+    res.writeHead(200, Object.assign({ 'Content-Type': f[1], 'Cache-Control': p.startsWith('/fonts/') ? 'public, max-age=604800' : 'public, max-age=300' }, SEC));
     return res.end(files[p]);
   }
   res.writeHead(404, SEC);

@@ -1,3 +1,8 @@
+@font-face{font-family:Inter;font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/inter-400.woff') format('woff')}
+@font-face{font-family:Inter;font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/inter-500.woff') format('woff')}
+@font-face{font-family:Inter;font-style:normal;font-weight:600;font-display:swap;src:url('/fonts/inter-600.woff') format('woff')}
+@font-face{font-family:Inter;font-style:normal;font-weight:700;font-display:swap;src:url('/fonts/inter-700.woff') format('woff')}
+@font-face{font-family:Inter;font-style:normal;font-weight:800;font-display:swap;src:url('/fonts/inter-800.woff') format('woff')}
 :root{--bg:#0b0d12;--panel:#12151c;--panel2:#171b24;--line:#232938;--txt:#e8ecf4;--mut:#8791a7;--up:#2ee59d;--down:#ff4d6a;--acc:#2f6bff;--gem:#ffc247}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:15px}
@@ -193,3 +198,31 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
 .sf-brand p.sf-warn{margin:0 0 12px;padding:10px 12px;border-radius:10px;background:rgba(255,184,0,.08);border:1px solid rgba(255,184,0,.28);color:#ffd36b;font-size:12.5px;line-height:1.5}
 
 .warnbox{margin:10px 0 4px;padding:10px 12px;border-radius:10px;background:rgba(255,184,0,.08);border:1px solid rgba(255,184,0,.28);color:#ffd36b;font-size:12.5px;line-height:1.5}
+
+/* ── Crisp typography and polish ──────────────────────────────────────────── */
+:root{--txt:#f5f8fe;--mut:#a9b4cc;--line:#283049}
+html,body{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-weight:500;font-size:15px;line-height:1.45;letter-spacing:0;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;font-kerning:normal;-webkit-text-size-adjust:100%;text-size-adjust:100%;font-feature-settings:"kern" 1,"calt" 1}
+b,strong,.cell b,.box b,.hb,.hp,.sym,.age,.xrs b{font-feature-settings:"tnum" 1,"kern" 1;font-variant-numeric:tabular-nums}
+.up,.down,.flat,.age{text-shadow:none}
+.sym{font-weight:800;letter-spacing:-.01em}
+.sub,.hint,.mut,.note,.desc{color:var(--mut);font-weight:500}
+.cell b{font-size:15px;font-weight:800;letter-spacing:-.01em}
+.cell span,.box span{font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--mut);margin-top:3px}
+.box b{font-size:17px;font-weight:800;letter-spacing:-.01em;line-height:1.25}
+.tab{font-weight:700;font-size:14px;letter-spacing:0}
+.tag,.chip{font-weight:800;letter-spacing:.05em}
+.chip{font-size:11.5px}
+.prog{font-weight:700}
+.top .brand,.brand{font-weight:800;letter-spacing:-.01em}
+.age{font-weight:700}
+.hrow,.trow{font-weight:500}
+.ha{font-weight:600;letter-spacing:.01em}
+h1,h2,h3{letter-spacing:-.02em;font-weight:800}
+.btn{font-weight:700;letter-spacing:0}
+button,input,textarea,select{font-family:inherit}
+img{image-rendering:auto}
+a:focus-visible,button:focus-visible,.row:focus-visible,#q:focus-visible{outline:2px solid #6aa2ff;outline-offset:2px}
+.row,.box,.cell,.panel{-webkit-transform:none;transform:none}
+.stats{grid-template-columns:1.4fr 1fr 1fr .9fr}
+.cell b{font-size:14.5px;font-feature-settings:"kern" 1;font-variant-numeric:normal;letter-spacing:-.02em}
+.cell{padding:10px 9px}
