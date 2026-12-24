@@ -406,10 +406,10 @@ async function openDetail(id) {
     const a = t.ath, ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
     sheet.appendChild(h('div', { class: 'grid2' },
       box('ATH PRICE', fmtPrice(a.price)),
-      box('DOWN FROM ATH', fmtPct(a.down_pct), pctClass(a.down_pct)),
+      box('DOWN FROM ATH', 'Price ' + fmtPct(a.down_pct) + ' · MCap ' + fmtPct(a.down_mc_pct), pctClass(a.down_mc_pct != null ? a.down_mc_pct : a.down_pct)),
       box('ATH MARKET CAP', fmtUsd(a.mcap)),
       box('ATH REACHED', ago(a.t))));
-    sheet.appendChild(h('div', { class: 'note' }, 'ATH is the highest price this screener has recorded' + (t.since ? ' (since ' + new Date(t.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ')' : '') + '.'));
+    sheet.appendChild(h('div', { class: 'note' }, 'ATH is the highest price this screener has recorded. On a curve, market cap is tokens sold times price, so it can fall much more than the price when tokens are sold back' + (t.since ? ' (since ' + new Date(t.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ')' : '') + '.'));
   }
   const ic = infoCard(t); if (ic) sheet.appendChild(ic);
   sheet.appendChild(holdersBox(t, t.sym, true));
