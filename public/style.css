@@ -189,3 +189,5 @@ body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opa
 .prog{display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;font-size:12px;color:var(--mut);font-weight:600;letter-spacing:.02em}
 .prog b{color:#fff;font-size:14px;font-weight:800}
 .prog+.bar{margin-top:6px}
+
+.sf-brand p.sf-warn{margin:0 0 12px;padding:10px 12px;border-radius:10px;background:rgba(255,184,0,.08);border:1px solid rgba(255,184,0,.28);color:#ffd36b;font-size:12.5px;line-height:1.5}
