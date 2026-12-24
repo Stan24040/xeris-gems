@@ -421,6 +421,7 @@ async function openDetail(id) {
   if (state.bot && /^https:\/\//.test(state.bot)) {
     sheet.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn', href: state.bot, target: '_blank', rel: 'noopener noreferrer' }, 'Open trading bot')));
     sheet.appendChild(h('div', { class: 'desc' }, 'In the bot, paste the contract address above to trade this token.'));
+    sheet.appendChild(h('div', { class: 'warnbox' }, '⚠️ Note: The trading bot is still under security review and is not yet proven safe for trading. All critical audit findings have been fixed and are awaiting review.'));
   }
   sheet.appendChild(socialForm(t));
   m.textContent = ''; m.appendChild(sheet);
