@@ -343,3 +343,8 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 .wt i{font-style:normal;font-size:11.5px;font-weight:600;color:#93a6d8}
 .wpanel .note{margin:10px 0 0;font-size:11.5px}
 .wh .rb{flex:0 0 auto;width:auto}
+
+/* % changes: always green or red */
+.up,.box b .up,.cell b.up,.box b.up,.wt b.up,.hb.up,b.up,span.up{color:#2ee59d}
+.down,.box b .down,.cell b.down,.box b.down,.wt b.down,.hb.down,b.down,span.down{color:#ff5470}
+.flat,.box b .flat,.cell b.flat,.box b.flat{color:#b4c2e8}

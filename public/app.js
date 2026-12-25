@@ -274,7 +274,9 @@ function drawChart(holder, tip, candles, tf, opts) {
   let vl = null;
   const show = (c) => {
     const ch = ((c[4] / c[1] - 1) * 100) || 0;
-    tip.textContent = fmtTime(c[0], tf) + '  O ' + fmtV(c[1]) + '  H ' + fmtV(c[2]) + '  L ' + fmtV(c[3]) + '  C ' + fmtV(c[4]) + '  ' + (ch >= 0 ? '+' : '') + ch.toFixed(2) + '%  ' + (opts.volUsd ? 'Vol ' + fmtUsd(c[5]) : 'Trades ' + c[5]);
+    tip.textContent = fmtTime(c[0], tf) + '  O ' + fmtV(c[1]) + '  H ' + fmtV(c[2]) + '  L ' + fmtV(c[3]) + '  C ' + fmtV(c[4]) + '  ';
+    const cs2 = document.createElement('span'); cs2.className = ch > 0.005 ? 'up' : ch < -0.005 ? 'down' : 'flat'; cs2.textContent = (ch >= 0 ? '+' : '') + ch.toFixed(2) + '%';
+    tip.appendChild(cs2); tip.appendChild(document.createTextNode('  ' + (opts.volUsd ? 'Vol ' + fmtUsd(c[5]) : 'Trades ' + c[5])));
   };
   const showLast = () => { if (vl) vl.setAttribute('visibility', 'hidden'); show(vis[vis.length - 1] || lastC); };
 
@@ -424,7 +426,8 @@ function chartBox(url, candles, mcCandles, tf0, since, canMcap, mcEst, volUsd) {
   return wrap;
 }
 
-function box(label, value, cls) { return h('div', { class: 'box' }, h('span', null, label), h('b', { class: cls || '' }, value)); }
+function pctSpan(p) { return h('span', { class: pctClass(p) }, fmtPct(p)); }
+function box(label, value, cls) { const b = h('b', { class: Array.isArray(value) ? '' : (cls || '') }); (Array.isArray(value) ? value : [value]).forEach((v) => b.appendChild(typeof v === 'string' ? document.createTextNode(v) : v)); return h('div', { class: 'box' }, h('span', null, label), b); }
 
 function setHash(v) { try { history.replaceState(null, '', v ? '#' + v : location.pathname + location.search); } catch (e) {} }
 async function openDetail(id) {
@@ -451,13 +454,13 @@ async function openDetail(id) {
     box('VOLUME 24H (EST.)', fmtUsd(t.vol24)),
     box('TRADES (ALL TIME)', String(t.trades)),
     box('AGE', t.age_h == null ? '—' : fmtAge(t.age_h)),
-    box('1H / 6H', fmtPct(t.chg1h) + ' / ' + fmtPct(t.chg6h), pctClass(t.chg6h)),
+    box('1H / 6H', [pctSpan(t.chg1h), ' / ', pctSpan(t.chg6h)]),
     box(t.status === 'curve' ? 'CURVE PROGRESS' : 'STATUS', t.status === 'curve' ? t.progress.toFixed(1) + '% (' + Math.round(Math.max(0, t.target - t.collected)).toLocaleString() + ' XRS to DEX)' : (STATUS[t.status] || t.status))));
   if (t.ath) {
     const a = t.ath, ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
     sheet.appendChild(h('div', { class: 'grid2' },
       box('ATH PRICE', fmtPrice(a.price)),
-      box('DOWN FROM ATH', 'Price ' + fmtPct(a.down_pct) + ' · MCap ' + fmtPct(a.down_mc_pct), pctClass(a.down_mc_pct != null ? a.down_mc_pct : a.down_pct)),
+      box('DOWN FROM ATH', ['Price ', pctSpan(a.down_pct), ' · MCap ', pctSpan(a.down_mc_pct)]),
       box('ATH MARKET CAP', fmtUsd(a.mcap)),
       box('ATH REACHED', ago(a.t))));
     sheet.appendChild(h('div', { class: 'note' }, 'ATH is the highest price this screener has recorded. On a curve, market cap is tokens sold times price, so it can fall much more than the price when tokens are sold back' + (t.since ? ' (since ' + new Date(t.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ')' : '') + '.'));
@@ -654,11 +657,11 @@ async function openXrs() {
   if (t.supply && t.supply.circ) boxes.push(box('CIRCULATING', fmtCompact(t.supply.circ) + ' XRS'));
   if (t.liq != null) boxes.push(box('POOL LIQUIDITY', fmtUsd(t.liq)));
   boxes.push(box(t.vol_src === 'node' ? 'VOLUME 24H' : 'VOLUME 24H (EST.)', fmtUsd(t.vol24)));
-  boxes.push(box('1H / 6H', fmtPct(t.chg1h) + ' / ' + fmtPct(t.chg6h), pctClass(t.chg6h)));
+  boxes.push(box('1H / 6H', [pctSpan(t.chg1h), ' / ', pctSpan(t.chg6h)]));
   boxes.push(box('PAIR', 'XRS / xUSDC'));
   if (t.ath) {
     boxes.push(box('ATH PRICE', '$' + (t.ath.price >= 1 ? t.ath.price.toFixed(2) : t.ath.price.toPrecision(4))));
-    boxes.push(box('DOWN FROM ATH', fmtPct(t.ath.down_pct), pctClass(t.ath.down_pct)));
+    boxes.push(box('DOWN FROM ATH', [pctSpan(t.ath.down_pct)]));
     boxes.push(box('ATH REACHED', ago(t.ath.t)));
   }
   const nb = [];
