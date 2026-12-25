@@ -501,7 +501,7 @@ function holdersBox(t, sym, withHolders, hname) {
   const tabs = h('div', { class: 'tabs' });
   const body = h('div', { class: 'hbody' }, h('div', { class: 'note' }, 'Loading…'));
   const tabBtn = {};
-  let cur = 'trades', timer = null, holdersLabel = 'Holders', tshown = 10;
+  let cur = 'trades', timer = null, holdersLabel = 'Holders', tshown = 10, openKey = null;
   const ago = (ms) => { const m = Math.max(0, Math.floor((Date.now() - ms) / 60000)); return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.floor(m / 60) + 'h ago' : Math.floor(m / 1440) + 'd ago'; };
   const short = (a) => a.slice(0, 4) + '…' + a.slice(-4);
   const copyAddr = (a, span) => span.addEventListener('click', () => { try { navigator.clipboard.writeText(a); const o = span.textContent; span.textContent = 'Copied'; setTimeout(() => { span.textContent = o; }, 1200); } catch (e) {} });
@@ -517,18 +517,45 @@ function holdersBox(t, sym, withHolders, hname) {
       const when = (ms) => { const d = new Date(ms); const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }); const day = d.toDateString() === new Date().toDateString() ? '' : (d.getMonth() + 1) + '/' + d.getDate(); return h('span', { class: 'tm', title: ago(ms) }, h('b', null, hm), day ? h('i', null, day) : null); };
       const tbl = h('div', { class: 'ttable' });
       tbl.appendChild(h('div', { class: 'tth' }, h('span', null, 'Time'), h('span', null, 'Type'), h('span', null, 'USD'), h('span', null, 'Amount'), h('span', { class: 'tx' }, 'Tx'), h('span', null, 'Maker')));
+      const scroller = h('div', { class: 'tscroll' }, tbl);
+      let panel = null;
+      const closePanel = () => { if (panel) { panel.remove(); panel = null; } tbl.querySelectorAll('.ttr.sel').forEach((r) => r.classList.remove('sel')); };
+      const openPanel = async (row, x, key) => {
+        closePanel(); openKey = key; row.classList.add('sel');
+        panel = h('div', { class: 'wpanel' }, h('div', { class: 'note' }, 'Loading wallet…'));
+        panel.style.width = Math.max(240, scroller.clientWidth - 2) + 'px';
+        row.after(panel);
+        const mine = panel;
+        try {
+          const r = await fetch('/api/wallet/' + encodeURIComponent(t.id) + '/' + encodeURIComponent(x.w)); if (!r.ok) throw new Error();
+          const j = await r.json(); if (panel !== mine) return;
+          const cp = h('button', { type: 'button', class: 'rb' }, 'Copy wallet'); cp.addEventListener('click', () => { try { navigator.clipboard.writeText(x.w); cp.textContent = 'Copied'; setTimeout(() => { cp.textContent = 'Copy wallet'; }, 1200); } catch (e) {} });
+          const pcls = j.pnl >= 0 ? 'up' : 'down';
+          const tile = (lab, val, sub, cls) => h('div', { class: 'wt' }, h('span', null, lab), h('b', { class: cls || '' }, val), sub ? h('i', null, sub) : null);
+          mine.textContent = '';
+          mine.appendChild(h('div', { class: 'wh' }, h('code', null, short(x.w)), cp));
+          mine.appendChild(h('div', { class: 'wg' },
+            tile('Bought', fmtUsd(j.bought.usd), fmtCompact(j.bought.tok) + ' ' + sym + ' · ' + j.bought.n + ' txn' + (j.bought.n === 1 ? '' : 's')),
+            tile('Sold', fmtUsd(j.sold.usd), fmtCompact(j.sold.tok) + ' ' + sym + ' · ' + j.sold.n + ' txn' + (j.sold.n === 1 ? '' : 's')),
+            tile('PnL', (j.pnl >= 0 ? '+' : '-') + fmtUsd(Math.abs(j.pnl)), 'sold + holding − bought', pcls),
+            tile('Holding now', j.balance == null ? 'Unknown' : fmtCompact(j.balance) + ' ' + sym, j.balance_usd == null ? '' : '≈ ' + fmtUsd(j.balance_usd))));
+          mine.appendChild(h('div', { class: 'note' }, 'Based on the trades the screener has recorded' + (j.since ? ' since ' + new Date(j.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + '. Holding is read live from the chain.'));
+        } catch (e) { if (panel === mine) { mine.textContent = ''; mine.appendChild(h('div', { class: 'note' }, 'Wallet details are not available right now.')); } }
+      };
       d.trades.forEach((x) => {
-        const w = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short(x.w)); copyAddr(x.w, w);
+        const w = h('span', { class: 'ha', title: 'Tap the row for this wallet' }, short(x.w));
         const side = h('span', { class: 'side ' + (x.side === 'buy' ? 'buy' : 'sell') }, x.side === 'buy' ? 'BUY' : 'SELL');
         let link;
         if (/^[1-9A-HJ-NP-Za-km-z]{40,110}$/.test(x.s || '')) {
           link = h('a', { class: 'txl', href: EXPLORER_TX + x.s + '?network=mainnet', target: '_blank', rel: 'noopener noreferrer', title: 'View this transaction on the Xeris explorer', 'aria-label': 'View transaction on explorer' }, '↗');
         } else link = h('span', { class: 'txl off', title: 'Transaction link not available' }, '–');
-        tbl.appendChild(h('div', { class: 'ttr' },
-          when(x.t), side,
-          h('b', null, fmtUsd(x.usd)), h('span', null, fmtCompact(x.tok)), link, w));
+        const key = x.s || (x.w + ':' + x.t);
+        const row = h('div', { class: 'ttr tap', title: 'Tap to see this wallet' }, when(x.t), side, h('b', null, fmtUsd(x.usd)), h('span', null, fmtCompact(x.tok)), link, w);
+        row.addEventListener('click', (ev) => { if (ev.target.closest && ev.target.closest('a')) return; if (row.classList.contains('sel')) { closePanel(); openKey = null; } else openPanel(row, x, key); });
+        tbl.appendChild(row);
+        if (openKey === key) openPanel(row, x, key);
       });
-      body.appendChild(h('div', { class: 'tscroll' }, tbl));
+      body.appendChild(scroller);
       body.appendChild(h('div', { class: 'note' }, 'Trades are read from the chain as blocks arrive. Sizes and values are estimates at the price when the trade happened.'));
     } catch (e) { if (cur === 'trades') { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Trades are not available right now.')); } }
   }

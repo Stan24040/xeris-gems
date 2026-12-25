@@ -872,6 +872,38 @@ async function scanTrades() {
   } catch (e) { console.log('[trades] ' + e.message); }
   finally { tradeScan.busy = false; }
 }
+const walletBalCache = new Map(); // token id -> { t, map(address -> raw balance) }
+async function walletView(id, addr) {
+  const rec = tokens.get(id);
+  if (!rec || !rec.m) return null;
+  const arr = tradesMem.get(id) || [];
+  const b = { usd: 0, tok: 0, n: 0 }, sl = { usd: 0, tok: 0, n: 0 };
+  let first = 0, last = 0;
+  for (const x of arr) {
+    if (x.w !== addr) continue;
+    const o = x.side === 'buy' ? b : sl;
+    o.usd += x.usd || 0; o.tok += x.tok || 0; o.n++;
+    first = first ? Math.min(first, x.t) : x.t; last = Math.max(last, x.t);
+  }
+  let bal = null;
+  if (rec.m.tokenId) {
+    let hit = walletBalCache.get(id);
+    if (!hit || Date.now() - hit.t > 60000) {
+      try {
+        const r = await fetchHolders(rec.m.tokenId);
+        const map = new Map(); for (const x of r.rows) map.set(x.a, x.raw);
+        hit = { t: Date.now(), map };
+        walletBalCache.set(id, hit);
+        if (walletBalCache.size > 150) walletBalCache.delete(walletBalCache.keys().next().value);
+      } catch (e) { hit = null; }
+    }
+    if (hit) bal = (hit.map.get(addr) || 0) / 1e9;
+  }
+  const px = rec.m.px * xrsUsd;
+  const balUsd = bal != null ? bal * px : null;
+  const pnl = sl.usd + (balUsd || 0) - b.usd;
+  return { wallet: addr, bought: b, sold: sl, balance: bal, balance_usd: balUsd, pnl, first, last, since: arr.length ? arr[arr.length - 1].t : null, trades_seen: arr.length };
+}
 function tradesView(id) {
   const arr = tradesMem.get(id) || [];
   return { trades: arr.slice(0, 100).map((x) => ({ side: x.side, w: x.w, tok: x.tok, xrs: x.xrs, usd: x.usd, t: x.t, s: /^[1-9A-HJ-NP-Za-km-z]{40,110}$/.test(String(x.s || '')) ? x.s : '' })), count: arr.length, since: tradeScan.last > 0 ? Date.now() - Math.max(0, slotInfo.slot - tradeScan.last) * (slotInfo.msPerSlot || 4000) : null };
@@ -1223,6 +1255,13 @@ const server = http.createServer((req, res) => {
       const id = decodeURIComponent(p.slice('/api/trades/'.length)).toLowerCase();
       if (id !== 'xrs' && !LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
       return sendJson(res, 200, tradesView(id), true);
+    }
+    if (p.startsWith('/api/wallet/')) {
+      const parts = p.slice('/api/wallet/'.length).split('/');
+      const wid = decodeURIComponent(parts[0] || '').toLowerCase(), wa = decodeURIComponent(parts[1] || '');
+      if (!LP_ID_RE.test(wid) || !ADDR_RE.test(wa)) return sendJson(res, 400, { error: 'bad request' });
+      walletView(wid, wa).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }))).catch(() => sendJson(res, 502, { error: 'Wallet data is not available right now' }));
+      return;
     }
     if (p.startsWith('/api/holders/')) {
       const id = decodeURIComponent(p.slice('/api/holders/'.length)).toLowerCase();
