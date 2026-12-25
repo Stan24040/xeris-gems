@@ -358,3 +358,9 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 .stb{display:flex;align-items:flex-end;gap:3px;height:90px;padding:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
 .sbar{flex:1;background:linear-gradient(180deg,#5b82ff,#b08cff);border-radius:3px 3px 0 0;min-width:2px}
 .stl{font-size:14px;margin:6px 0;color:#dbe6ff}
+
+/* updated profiles pill */
+.profs{display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 32px);margin:8px 16px 0;padding:7px 14px;border-radius:999px;border:1px solid rgba(80,130,255,.45);background:linear-gradient(160deg,rgba(18,40,120,.6),rgba(6,14,56,.7));font-size:13px;font-weight:700;color:#dbe6ff}
+.profs[hidden]{display:none}
+.profs b{color:#fff;font-weight:800;font-size:15px}
+.profs .pdot{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#2ee59d;color:#05122b;font-size:11px;font-weight:800}

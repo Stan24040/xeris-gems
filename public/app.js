@@ -10,7 +10,7 @@ const HINTS = {
   graduating: 'Bonding-curve tokens closest to moving to the DEX.',
   graduated: 'Tokens now trading on the Xeris DEX pool.',
 };
-let state = { tokens: [], bot: '', xrsUsd: 0, updated: 0, ready: false };
+let state = { tokens: [], bot: '', profiles: 0, xrsUsd: 0, updated: 0, ready: false };
 let tab = 'trending';
 let query = '';
 let openId = null;
@@ -229,6 +229,10 @@ function render() {
   if (!items.length) {
     list.appendChild(h('div', { class: 'empty' }, query ? 'No token matches that search.' : tab === 'gems' ? 'No gems right now. Check back soon.' : 'Nothing here yet.'));
   } else items.forEach((t) => list.appendChild(row(t)));
+  const pf = $('#profs');
+  pf.textContent = '';
+  pf.hidden = !state.profiles;
+  if (state.profiles) pf.append(h('span', { class: 'pdot' }, '✓'), h('b', null, String(state.profiles)), state.profiles === 1 ? ' token profile updated' : ' token profiles updated');
   $('#xrs').textContent = '';
   if (state.xrsUsd > 0) $('#xrs').append('XRS ', h('b', null, '$' + state.xrsUsd.toFixed(4)));
   $('#upd').textContent = state.updated ? 'Updated ' + new Date(state.updated).toLocaleTimeString() : '';
@@ -696,7 +700,7 @@ async function refresh() {
     const r = await fetch('/api/tokens');
     if (!r.ok) throw new Error();
     const j = await r.json();
-    state = { tokens: j.tokens || [], bot: j.bot || '', xrsUsd: j.xrsUsd || 0, updated: j.updated || 0, ready: !!j.ready };
+    state = { tokens: j.tokens || [], bot: j.bot || '', profiles: j.profiles || 0, xrsUsd: j.xrsUsd || 0, updated: j.updated || 0, ready: !!j.ready };
     if (j.site) { $('#site').textContent = j.site; document.title = j.site; }
     render();
   } catch (e) { /* keep showing the last data */ }

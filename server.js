@@ -1326,7 +1326,8 @@ const server = http.createServer((req, res) => {
     if (limited(ip)) return sendJson(res, 429, { error: 'rate limited' });
     if (p === '/api/tokens') {
       statHit(req, 'list');
-      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, tokens: listView() });
+      let profiles = 0; for (const [tid, r] of tokens) if (r.m && (overrides.has(tid) || socials.has(tid))) profiles++;
+      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, tokens: listView() });
     }
     if (p === '/api/xrs') {
       const v = xrsView(url.searchParams.get('tf'));
