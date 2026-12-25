@@ -298,3 +298,4 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 .banner{border:1.5px solid rgba(80,130,255,.45);border-radius:24px}
 .sitefoot{color:#93a6d8}
 .up{color:#2ee59d}.down{color:#ff5470}
+.chart text{font-family:Inter,sans-serif;text-rendering:geometricPrecision;paint-order:normal}

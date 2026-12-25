@@ -275,7 +275,7 @@ function drawChart(holder, tip, candles, tf, opts) {
   for (let i = 0; i < 4; i++) {
     const v = lo + span * (i / 3), y = Y(v);
     svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: '#1d2433', 'stroke-width': '1' }));
-    const tx = svgEl('text', { x: W - R + 4, y: y + 3, fill: '#8791a7', 'font-size': '9' }); tx.textContent = fmtV(v); svg.appendChild(tx);
+    const tx = svgEl('text', { x: W - R + 4, y: y + 3, fill: '#b4c2e8', 'font-size': '10', 'font-weight': '600' }); tx.textContent = fmtV(v); svg.appendChild(tx);
   }
   // volume bars
   cs.forEach((c, i) => {
@@ -305,10 +305,10 @@ function drawChart(holder, tip, candles, tf, opts) {
   const lastC = cs[cs.length - 1], ly = Y(lastC[4]), lcol = lastC[4] >= lastC[1] ? UP : DN;
   svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: ly, y2: ly, stroke: lcol, 'stroke-width': '1', 'stroke-dasharray': '3 3' }));
   svg.appendChild(svgEl('rect', { x: W - R + 1, y: ly - 7, width: R - 2, height: 14, rx: '3', fill: lcol }));
-  const lt = svgEl('text', { x: W - R + 4, y: ly + 3, fill: '#06080d', 'font-size': '9', 'font-weight': '700' }); lt.textContent = fmtV(lastC[4]); svg.appendChild(lt);
+  const lt = svgEl('text', { x: W - R + 4, y: ly + 3, fill: '#06080d', 'font-size': '10', 'font-weight': '700' }); lt.textContent = fmtV(lastC[4]); svg.appendChild(lt);
   // time labels
   [0, Math.floor(cs.length / 2), cs.length - 1].forEach((i, n) => {
-    const tx = svgEl('text', { x: CX(i), y: H - 6, fill: '#8791a7', 'font-size': '9', 'text-anchor': n === 0 ? 'start' : n === 2 ? 'end' : 'middle' });
+    const tx = svgEl('text', { x: CX(i), y: H - 6, fill: '#b4c2e8', 'font-size': '10', 'font-weight': '600', 'text-anchor': n === 0 ? 'start' : n === 2 ? 'end' : 'middle' });
     tx.textContent = fmtTime(cs[i][0], tf); svg.appendChild(tx);
   });
   // crosshair
