@@ -245,93 +245,144 @@ function fmtTime(t, tf) {
   return (tf === '1d') ? dm : (tf === '4h' || tf === '1h') ? dm + ' ' + hm : hm;
 }
 
-// Candlestick / line chart with volume bars. Touch and drag to read a candle.
+// Candlestick / line chart with volume bars. Drag to move, pinch or scroll to zoom,
+// tap to read a candle, double-tap to reset.
 function drawChart(holder, tip, candles, tf, opts) {
-  holder.textContent = '';
-  const k = 1;
+  const cs = (candles || []).map((c) => [c[0], c[1], c[2], c[3], c[4], c[5]]).filter((c) => c[4] > 0);
   const W = 360, H = 250, L = 6, R = 62, T = 14, VB = 38, B = 22;
+  const plotW = W - L - R, priceBottom = H - B - VB - 6;
+  const key = tf + (opts.line ? 'l' : 'c') + (opts.mcap ? 'm' : 'p');
+  const prev = holder._view && holder._view.key === key ? holder._view : null;
+  const view = prev || { key, want: Math.max(40, Math.min(cs.length, 80)), end: cs.length, live: true };
+  holder._view = view;
+  view.want = Math.max(10, Math.min(Math.max(cs.length, 40), view.want));
+  if (view.live || view.end > cs.length) view.end = cs.length;
+  view.end = Math.max(Math.min(8, cs.length), Math.min(cs.length, view.end));
+  const fmtV = opts.mcap ? fmtUsd : fmtPrice;
+  holder.textContent = '';
   const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'chart' });
   holder.appendChild(svg);
-  const cs = (candles || []).map((c) => [c[0], c[1] * k, c[2] * k, c[3] * k, c[4] * k, c[5]]).filter((c) => c[4] > 0);
-  const fmtV = opts.mcap ? fmtUsd : fmtPrice;
   if (cs.length < 1) {
     const t = svgEl('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', fill: '#8791a7', 'font-size': '13' });
     t.textContent = 'Candles build as prices are recorded'; svg.appendChild(t);
     tip.textContent = ''; return;
   }
-  const slots = Math.max(cs.length, 40);
-  const plotW = W - L - R, priceBottom = H - B - VB - 6;
-  const slotW = plotW / slots, bodyW = Math.max(1.5, slotW * 0.62);
-  const x0 = L + (slots - cs.length) * slotW; // right-aligned
-  const CX = (i) => x0 + i * slotW + slotW / 2;
-  let lo = Infinity, hi = -Infinity, vmax = 0;
-  cs.forEach((c) => { lo = Math.min(lo, opts.line ? c[4] : c[3]); hi = Math.max(hi, opts.line ? c[4] : c[2]); vmax = Math.max(vmax, c[5]); });
-  let span = hi - lo;
-  if (!(span > 0)) { span = hi * 0.04; lo = hi - span / 2; }
-  lo -= span * 0.06; hi += span * 0.06; span = hi - lo;
-  const Y = (v) => T + (1 - (v - lo) / span) * (priceBottom - T);
   const UP = '#2ee59d', DN = '#ff4d6a';
-  // grid + price axis
-  for (let i = 0; i < 4; i++) {
-    const v = lo + span * (i / 3), y = Y(v);
-    svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: '#1d2433', 'stroke-width': '1' }));
-    const tx = svgEl('text', { x: W - R + 4, y: y + 3, fill: '#b4c2e8', 'font-size': '10', 'font-weight': '600' }); tx.textContent = fmtV(v); svg.appendChild(tx);
-  }
-  // volume bars
-  cs.forEach((c, i) => {
-    if (!vmax || !c[5]) return;
-    const h = Math.max(1.5, (c[5] / vmax) * (VB - 4));
-    svg.appendChild(svgEl('rect', { x: CX(i) - bodyW / 2, y: H - B - h, width: bodyW, height: h, fill: c[4] >= c[1] ? UP : DN, opacity: '0.45' }));
-  });
-  if (opts.line) {
-    const d = cs.map((c, i) => (i ? 'L' : 'M') + CX(i).toFixed(1) + ' ' + Y(c[4]).toFixed(1)).join(' ');
-    const up = cs[cs.length - 1][4] >= cs[0][4], col = up ? UP : DN;
-    const defs = svgEl('defs', {});
-    const g = svgEl('linearGradient', { id: 'gfill', x1: '0', y1: '0', x2: '0', y2: '1' });
-    g.appendChild(svgEl('stop', { offset: '0', 'stop-color': col, 'stop-opacity': '0.3' }));
-    g.appendChild(svgEl('stop', { offset: '1', 'stop-color': col, 'stop-opacity': '0' }));
-    defs.appendChild(g); svg.appendChild(defs);
-    svg.appendChild(svgEl('path', { d: d + ' L' + CX(cs.length - 1).toFixed(1) + ' ' + priceBottom + ' L' + CX(0).toFixed(1) + ' ' + priceBottom + ' Z', fill: 'url(#gfill)' }));
-    svg.appendChild(svgEl('path', { d, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-linejoin': 'round' }));
-  } else {
-    cs.forEach((c, i) => {
-      const col = c[4] >= c[1] ? UP : DN, x = CX(i);
-      svg.appendChild(svgEl('line', { x1: x, x2: x, y1: Y(c[2]), y2: Y(c[3]), stroke: col, 'stroke-width': '1' }));
-      const yo = Y(c[1]), yc = Y(c[4]);
-      svg.appendChild(svgEl('rect', { x: x - bodyW / 2, y: Math.min(yo, yc), width: bodyW, height: Math.max(1.2, Math.abs(yc - yo)), fill: col }));
-    });
-  }
-  // last price line + tag
-  const lastC = cs[cs.length - 1], ly = Y(lastC[4]), lcol = lastC[4] >= lastC[1] ? UP : DN;
-  svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: ly, y2: ly, stroke: lcol, 'stroke-width': '1', 'stroke-dasharray': '3 3' }));
-  svg.appendChild(svgEl('rect', { x: W - R + 1, y: ly - 7, width: R - 2, height: 14, rx: '3', fill: lcol }));
-  const lt = svgEl('text', { x: W - R + 4, y: ly + 3, fill: '#06080d', 'font-size': '10', 'font-weight': '700' }); lt.textContent = fmtV(lastC[4]); svg.appendChild(lt);
-  // time labels
-  [0, Math.floor(cs.length / 2), cs.length - 1].forEach((i, n) => {
-    const tx = svgEl('text', { x: CX(i), y: H - 6, fill: '#b4c2e8', 'font-size': '10', 'font-weight': '600', 'text-anchor': n === 0 ? 'start' : n === 2 ? 'end' : 'middle' });
-    tx.textContent = fmtTime(cs[i][0], tf); svg.appendChild(tx);
-  });
-  // crosshair
-  const vl = svgEl('line', { y1: T, y2: H - B, stroke: '#8791a7', 'stroke-width': '1', visibility: 'hidden' });
-  svg.appendChild(vl);
+  let vis = [], x0 = L, slotW = plotW / view.want, bodyW = 2, lo = 0, hi = 1, span = 1, lastC = cs[cs.length - 1];
+  const CX = (i) => x0 + i * slotW + slotW / 2;
+  const Y = (v) => T + (1 - (v - lo) / span) * (priceBottom - T);
+  let vl = null;
   const show = (c) => {
     const ch = ((c[4] / c[1] - 1) * 100) || 0;
     tip.textContent = fmtTime(c[0], tf) + '  O ' + fmtV(c[1]) + '  H ' + fmtV(c[2]) + '  L ' + fmtV(c[3]) + '  C ' + fmtV(c[4]) + '  ' + (ch >= 0 ? '+' : '') + ch.toFixed(2) + '%  ' + (opts.volUsd ? 'Vol ' + fmtUsd(c[5]) : 'Trades ' + c[5]);
   };
-  const showLast = () => { vl.setAttribute('visibility', 'hidden'); show(lastC); };
+  const showLast = () => { if (vl) vl.setAttribute('visibility', 'hidden'); show(vis[vis.length - 1] || lastC); };
+
+  function render() {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    vis = cs.slice(Math.max(0, view.end - view.want), view.end);
+    const slots = view.want;
+    slotW = plotW / slots; bodyW = Math.max(1.5, slotW * 0.62);
+    x0 = L + (slots - vis.length) * slotW; // right-aligned
+    lo = Infinity; hi = -Infinity; let vmax = 0;
+    vis.forEach((c) => { lo = Math.min(lo, opts.line ? c[4] : c[3]); hi = Math.max(hi, opts.line ? c[4] : c[2]); vmax = Math.max(vmax, c[5]); });
+    span = hi - lo;
+    if (!(span > 0)) { span = hi * 0.04; lo = hi - span / 2; }
+    lo -= span * 0.06; hi += span * 0.06; span = hi - lo;
+    for (let i = 0; i < 4; i++) {
+      const v = lo + span * (i / 3), y = Y(v);
+      svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: '#1d2433', 'stroke-width': '1' }));
+      const tx = svgEl('text', { x: W - R + 4, y: y + 3, fill: '#b4c2e8', 'font-size': '10', 'font-weight': '600' }); tx.textContent = fmtV(v); svg.appendChild(tx);
+    }
+    vis.forEach((c, i) => {
+      if (!vmax || !c[5]) return;
+      const hh = Math.max(1.5, (c[5] / vmax) * (VB - 4));
+      svg.appendChild(svgEl('rect', { x: CX(i) - bodyW / 2, y: H - B - hh, width: bodyW, height: hh, fill: c[4] >= c[1] ? UP : DN, opacity: '0.45' }));
+    });
+    if (opts.line) {
+      const d = vis.map((c, i) => (i ? 'L' : 'M') + CX(i).toFixed(1) + ' ' + Y(c[4]).toFixed(1)).join(' ');
+      const up = vis[vis.length - 1][4] >= vis[0][4], col = up ? UP : DN;
+      const defs = svgEl('defs', {});
+      const g = svgEl('linearGradient', { id: 'gfill', x1: '0', y1: '0', x2: '0', y2: '1' });
+      g.appendChild(svgEl('stop', { offset: '0', 'stop-color': col, 'stop-opacity': '0.3' }));
+      g.appendChild(svgEl('stop', { offset: '1', 'stop-color': col, 'stop-opacity': '0' }));
+      defs.appendChild(g); svg.appendChild(defs);
+      svg.appendChild(svgEl('path', { d: d + ' L' + CX(vis.length - 1).toFixed(1) + ' ' + priceBottom + ' L' + CX(0).toFixed(1) + ' ' + priceBottom + ' Z', fill: 'url(#gfill)' }));
+      svg.appendChild(svgEl('path', { d, fill: 'none', stroke: col, 'stroke-width': '2', 'stroke-linejoin': 'round' }));
+    } else {
+      vis.forEach((c, i) => {
+        const col = c[4] >= c[1] ? UP : DN, x = CX(i);
+        svg.appendChild(svgEl('line', { x1: x, x2: x, y1: Y(c[2]), y2: Y(c[3]), stroke: col, 'stroke-width': '1' }));
+        const yo = Y(c[1]), yc = Y(c[4]);
+        svg.appendChild(svgEl('rect', { x: x - bodyW / 2, y: Math.min(yo, yc), width: bodyW, height: Math.max(1.2, Math.abs(yc - yo)), fill: col }));
+      });
+    }
+    // price tag follows the newest visible candle
+    const edge = vis[vis.length - 1], ly = Y(edge[4]), lcol = edge[4] >= edge[1] ? UP : DN;
+    svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: ly, y2: ly, stroke: lcol, 'stroke-width': '1', 'stroke-dasharray': '3 3' }));
+    svg.appendChild(svgEl('rect', { x: W - R + 1, y: ly - 7, width: R - 2, height: 14, rx: '3', fill: lcol }));
+    const lt = svgEl('text', { x: W - R + 4, y: ly + 3, fill: '#06080d', 'font-size': '10', 'font-weight': '700' }); lt.textContent = fmtV(edge[4]); svg.appendChild(lt);
+    [0, Math.floor(vis.length / 2), vis.length - 1].forEach((i, n) => {
+      const tx = svgEl('text', { x: CX(i), y: H - 6, fill: '#b4c2e8', 'font-size': '10', 'font-weight': '600', 'text-anchor': n === 0 ? 'start' : n === 2 ? 'end' : 'middle' });
+      tx.textContent = fmtTime(vis[i][0], tf); svg.appendChild(tx);
+    });
+    vl = svgEl('line', { y1: T, y2: H - B, stroke: '#8791a7', 'stroke-width': '1', visibility: 'hidden' });
+    svg.appendChild(vl);
+    holder.classList.toggle('moved', !view.live || view.want !== Math.max(40, Math.min(cs.length, 80)));
+  }
   const at = (clientX) => {
     const r = svg.getBoundingClientRect();
     const x = ((clientX - r.left) / Math.max(1, r.width)) * W;
     let i = Math.round((x - x0 - slotW / 2) / slotW);
-    i = Math.max(0, Math.min(cs.length - 1, i));
+    i = Math.max(0, Math.min(vis.length - 1, i));
     vl.setAttribute('x1', CX(i)); vl.setAttribute('x2', CX(i)); vl.setAttribute('visibility', 'visible');
-    show(cs[i]);
+    show(vis[i]);
   };
-  svg.addEventListener('pointerdown', (e) => at(e.clientX));
-  svg.addEventListener('pointermove', (e) => at(e.clientX));
-  svg.addEventListener('pointerleave', showLast);
-  svg.addEventListener('pointerup', showLast);
-  showLast();
+  const pxPerSlot = () => (svg.getBoundingClientRect().width / W) * slotW;
+  const reset = () => { view.want = Math.max(40, Math.min(cs.length, 80)); view.end = cs.length; view.live = true; render(); showLast(); };
+  const zoom = (f, cx) => {
+    const nw = Math.max(10, Math.min(Math.max(cs.length, 40), Math.round(view.want * f)));
+    if (nw === view.want) return;
+    view.want = nw; render(); showLast();
+  };
+  const ptrs = new Map();
+  let drag = null, pinch = 0, lastTap = 0;
+  svg.addEventListener('pointerdown', (e) => {
+    try { svg.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
+    ptrs.set(e.pointerId, e.clientX);
+    if (ptrs.size === 2) { const v = [...ptrs.values()]; pinch = Math.abs(v[0] - v[1]); drag = null; return; }
+    drag = { x: e.clientX, end: view.end, moved: false, t: Date.now() };
+  });
+  svg.addEventListener('pointermove', (e) => {
+    if (!ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse') at(e.clientX); return; }
+    ptrs.set(e.pointerId, e.clientX);
+    if (ptrs.size === 2) {
+      const v = [...ptrs.values()], d = Math.abs(v[0] - v[1]);
+      if (pinch > 0 && d > 0) { const f = pinch / d; if (Math.abs(f - 1) > 0.04) { zoom(f); pinch = d; } }
+      return;
+    }
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    if (!drag.moved && Math.abs(dx) < 5) return;
+    drag.moved = true;
+    const ne = Math.max(Math.min(8, cs.length), Math.min(cs.length, Math.round(drag.end - dx / Math.max(1, pxPerSlot()))));
+    if (ne !== view.end) { view.end = ne; view.live = ne >= cs.length; render(); showLast(); }
+  });
+  const up = (e) => {
+    const wasDrag = drag && drag.moved;
+    ptrs.delete(e.pointerId);
+    if (ptrs.size < 2) pinch = 0;
+    if (drag && !wasDrag && ptrs.size === 0) {
+      const now = Date.now();
+      if (now - lastTap < 320) { reset(); lastTap = 0; } else { lastTap = now; at(e.clientX); }
+    }
+    if (ptrs.size === 0) drag = null;
+  };
+  svg.addEventListener('pointerup', up);
+  svg.addEventListener('pointercancel', (e) => { ptrs.delete(e.pointerId); drag = null; pinch = 0; });
+  svg.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') showLast(); });
+  svg.addEventListener('wheel', (e) => { e.preventDefault(); if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { const ne = Math.max(Math.min(8, cs.length), Math.min(cs.length, view.end + Math.sign(e.deltaX || e.deltaY) * 3)); view.end = ne; view.live = ne >= cs.length; render(); showLast(); } else zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+  render(); showLast();
 }
 
 function chartBox(url, candles, mcCandles, tf0, since, canMcap, mcEst, volUsd) {
@@ -368,7 +419,7 @@ function chartBox(url, candles, mcCandles, tf0, since, canMcap, mcEst, volUsd) {
   };
   mkToggle('type', 'line', 'Line', 'Candles');
   if (canMcap) mkToggle('unit', 'mcap', 'MCap', 'Price');
-  wrap.appendChild(tfRow); wrap.appendChild(optRow); wrap.appendChild(tip); wrap.appendChild(holder); wrap.appendChild(note);
+  wrap.appendChild(tfRow); wrap.appendChild(optRow); wrap.appendChild(tip); wrap.appendChild(holder); wrap.appendChild(h('div', { class: 'chint' }, 'Drag to move · pinch or scroll to zoom · tap a candle to read it · double-tap to reset')); wrap.appendChild(note);
   markTf(); redraw();
   return wrap;
 }
@@ -462,17 +513,22 @@ function holdersBox(t, sym, withHolders, hname) {
       if (cur !== 'trades') return;
       body.textContent = '';
       if (!d.trades.length) { body.appendChild(h('div', { class: 'note' }, 'No trades recorded yet. New trades appear here within a minute.')); return; }
-      d.trades.slice(0, tshown).forEach((x) => {
+      const EXPLORER_TX = 'https://explorer.xerisweb.com/tx/';
+      const when = (ms) => { const d = new Date(ms); const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }); const day = d.toDateString() === new Date().toDateString() ? '' : (d.getMonth() + 1) + '/' + d.getDate(); return h('span', { class: 'tm', title: ago(ms) }, h('b', null, hm), day ? h('i', null, day) : null); };
+      const tbl = h('div', { class: 'ttable' });
+      tbl.appendChild(h('div', { class: 'tth' }, h('span', null, 'Time'), h('span', null, 'Type'), h('span', null, 'USD'), h('span', null, 'Amount'), h('span', { class: 'tx' }, 'Tx'), h('span', null, 'Maker')));
+      d.trades.forEach((x) => {
         const w = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short(x.w)); copyAddr(x.w, w);
-        body.appendChild(h('div', { class: 'trow' },
-          h('div', { class: 'tl' }, w, h('div', { class: x.side === 'buy' ? 'up' : 'down' }, (x.side === 'buy' ? 'Bought ' : 'Sold ') + ago(x.t))),
-          h('div', { class: 'tr' }, h('b', null, fmtCompact(x.tok) + ' ' + sym), h('div', { class: 'mut' }, '≈ ' + fmtUsd(x.usd) + (x.xrs > 0 && t.id !== 'xrs' ? ' · ' + fmtCompact(x.xrs) + ' XRS' : '')))));
+        const side = h('span', { class: 'side ' + (x.side === 'buy' ? 'buy' : 'sell') }, x.side === 'buy' ? 'BUY' : 'SELL');
+        let link;
+        if (/^[1-9A-HJ-NP-Za-km-z]{40,110}$/.test(x.s || '')) {
+          link = h('a', { class: 'txl', href: EXPLORER_TX + x.s + '?network=mainnet', target: '_blank', rel: 'noopener noreferrer', title: 'View this transaction on the Xeris explorer', 'aria-label': 'View transaction on explorer' }, '↗');
+        } else link = h('span', { class: 'txl off', title: 'Transaction link not available' }, '–');
+        tbl.appendChild(h('div', { class: 'ttr' },
+          when(x.t), side,
+          h('b', null, fmtUsd(x.usd)), h('span', null, fmtCompact(x.tok)), link, w));
       });
-      if (d.trades.length > tshown) {
-        const mb = h('button', { type: 'button', class: 'rb more' }, 'Show earlier trades');
-        mb.addEventListener('click', () => { tshown += 15; loadTrades(); });
-        body.appendChild(mb);
-      }
+      body.appendChild(h('div', { class: 'tscroll' }, tbl));
       body.appendChild(h('div', { class: 'note' }, 'Trades are read from the chain as blocks arrive. Sizes and values are estimates at the price when the trade happened.'));
     } catch (e) { if (cur === 'trades') { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Trades are not available right now.')); } }
   }

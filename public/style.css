@@ -299,3 +299,31 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 .sitefoot{color:#93a6d8}
 .up{color:#2ee59d}.down{color:#ff5470}
 .chart text{font-family:Inter,sans-serif;text-rendering:geometricPrecision;paint-order:normal}
+
+/* ── Movable chart and scrollable transactions table ──────────────────────── */
+.chart{touch-action:pan-y;user-select:none;-webkit-user-select:none;cursor:grab}
+.chart:active{cursor:grabbing}
+.chint{margin:8px 2px 0;font-size:11.5px;font-weight:600;color:#7f93c9}
+.tscroll{max-height:380px;overflow:auto;border:1.5px solid rgba(90,120,255,.3);border-radius:18px;background:var(--tile);-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.ttable{min-width:480px}
+.tth,.ttr{display:grid;grid-template-columns:1.25fr .62fr .85fr .8fr 1fr .5fr;align-items:center;gap:8px;padding:11px 14px}
+.tth{position:sticky;top:0;z-index:1;background:#0a1550;font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:#8ea3da;border-bottom:1px solid rgba(90,120,255,.3)}
+.ttr{border-top:1px solid rgba(90,120,255,.14);font-size:13px;font-weight:600;color:#e6edff}
+.ttr:first-of-type{border-top:0}
+.ttr b{font-weight:800}
+.ttr .tm{color:#aebce3;font-size:12px}
+.side{justify-self:start;font-size:10.5px;font-weight:800;letter-spacing:.06em;padding:3px 9px;border-radius:999px;border:1.5px solid}
+.side.buy{color:#4ff0b0;background:rgba(10,80,60,.4);border-color:#1d6b55}
+.side.sell{color:#ff9bad;background:rgba(80,12,30,.5);border-color:#7a2638}
+.tth .tx,.ttr .txl{justify-self:end}
+.txl{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:12px;color:#9fdcff;background:rgba(63,182,255,.12);border:1.5px solid rgba(63,182,255,.45);font-size:16px;font-weight:800;text-decoration:none}
+.txl:hover,.txl:active{background:rgba(63,182,255,.28);color:#fff}
+.txl.off{opacity:.4;border-color:rgba(90,120,255,.25);color:#8ea3da}
+.ttr .ha{font-size:12px}
+.ttable{min-width:420px}
+.tth,.ttr{grid-template-columns:50px 50px 64px 58px 38px 1fr;padding:10px 12px;gap:7px}
+.tth .tx,.ttr .txl{justify-self:center}
+.ttr .tm{display:flex;flex-direction:column;line-height:1.15}
+.ttr .tm b{font-weight:700;color:#cfd9f7}
+.ttr .tm i{font-style:normal;font-size:10.5px;color:#7f93c9;font-weight:600}
+.txl{width:32px;height:32px}

@@ -874,7 +874,7 @@ async function scanTrades() {
 }
 function tradesView(id) {
   const arr = tradesMem.get(id) || [];
-  return { trades: arr.slice(0, 50).map((x) => ({ side: x.side, w: x.w, tok: x.tok, xrs: x.xrs, usd: x.usd, t: x.t })), count: arr.length, since: tradeScan.last > 0 ? Date.now() - Math.max(0, slotInfo.slot - tradeScan.last) * (slotInfo.msPerSlot || 4000) : null };
+  return { trades: arr.slice(0, 100).map((x) => ({ side: x.side, w: x.w, tok: x.tok, xrs: x.xrs, usd: x.usd, t: x.t, s: /^[1-9A-HJ-NP-Za-km-z]{40,110}$/.test(String(x.s || '')) ? x.s : '' })), count: arr.length, since: tradeScan.last > 0 ? Date.now() - Math.max(0, slotInfo.slot - tradeScan.last) * (slotInfo.msPerSlot || 4000) : null };
 }
 
 async function poll() {
