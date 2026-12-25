@@ -1159,6 +1159,7 @@ function handlePost(req, res, p) {
       return sendJson(res, 200, { pending, tokens: list, coins: [{ id: 'xrs', sym: 'XRS', links: xrsLinks(), banner: (overrides.get('xrs') || {}).banner || null }] }, true);
     });
   }
+  if (p === '/api/admin/stats') return sendJson(res, 200, statsView(), true);
   if (p === '/api/admin/upload') {
     return readJson(req, res, 900 * 1024, (b) => {
       const id = String(b.id || '').toLowerCase();
@@ -1232,6 +1233,84 @@ function handlePost(req, res, p) {
   return sendJson(res, 404, { error: 'not found' }, true);
 }
 
+// ── Visitor stats ───────────────────────────────────────────────────────────
+// No cookies and no personal data kept: a visitor is a one-way hash that changes every day.
+const STAT_SALT = crypto.createHash('sha256').update('stats|' + (ADMIN_KEY || process.env.MONGO_URL || 'x')).digest('hex');
+const BOT_RE = /bot|crawl|spider|slurp|preview|monitor|uptime|curl|wget|python|node-fetch|axios|headless|scan|check/i;
+const statDays = new Map(); // 'YYYY-MM-DD' (UTC) -> { v, u:Set, tok:{}, ref:{}, dirty, tv:Set }
+const onlineNow = new Map(); // visitor hash -> last seen ms
+const dayKey = (t) => new Date(t).toISOString().slice(0, 10);
+function statDay(k) {
+  let d = statDays.get(k);
+  if (!d) { d = { v: 0, u: new Set(), tok: {}, ref: {}, dirty: false, tv: new Set() }; statDays.set(k, d); }
+  return d;
+}
+function statHit(req, kind, id) {
+  try {
+    const ua = String(req.headers['user-agent'] || '');
+    if (!ua || BOT_RE.test(ua)) return;
+    const now = Date.now(), k = dayKey(now), d = statDay(k);
+    const vis = crypto.createHash('sha256').update(STAT_SALT + k + getIp(req) + ua).digest('hex').slice(0, 12);
+    if (d.u.size < 50000) d.u.add(vis);
+    onlineNow.set(vis, now);
+    if (kind === 'page') {
+      d.v++;
+      let host = '';
+      try { host = new URL(String(req.headers.referer || '')).hostname.replace(/^www\./, '').slice(0, 60); } catch (e) {}
+      if (host && host !== String(req.headers.host || '').split(':')[0] && (d.ref[host] || Object.keys(d.ref).length < 100)) d.ref[host] = (d.ref[host] || 0) + 1;
+    } else if (kind === 'token') {
+      const tk = vis + id;
+      if (!d.tv.has(tk) && d.tv.size < 100000 && (d.tok[id] || Object.keys(d.tok).length < 500)) { d.tv.add(tk); d.tok[id] = (d.tok[id] || 0) + 1; }
+    }
+    d.dirty = true;
+  } catch (e) {}
+}
+function statsSave() {
+  if (!db) return;
+  for (const [k, d] of statDays) {
+    if (!d.dirty) continue;
+    d.dirty = false;
+    db.collection('stats').updateOne({ _id: k }, { $set: { d: new Date(k + 'T00:00:00Z'), v: d.v, u: Array.from(d.u), tok: d.tok, ref: d.ref } }, { upsert: true }).catch((e) => { d.dirty = true; console.log('[db] stats save failed: ' + e.message); });
+  }
+}
+async function statsLoad() {
+  if (!db) return;
+  try {
+    await db.collection('stats').createIndex({ d: 1 }, { expireAfterSeconds: 95 * 86400 });
+    for (const x of await db.collection('stats').find({ d: { $gte: new Date(Date.now() - 40 * 86400e3) } }).toArray()) {
+      const d = statDay(x._id);
+      d.v = Math.max(d.v, x.v || 0);
+      (x.u || []).forEach((h) => d.u.add(h));
+      for (const t of Object.keys(x.tok || {})) d.tok[t] = Math.max(d.tok[t] || 0, x.tok[t]);
+      for (const r of Object.keys(x.ref || {})) d.ref[r] = Math.max(d.ref[r] || 0, x.ref[r]);
+    }
+    console.log('[db] stats loaded: ' + statDays.size + ' days');
+  } catch (e) { console.log('[db] stats load failed: ' + e.message); }
+}
+setInterval(statsSave, 60e3).unref();
+setInterval(() => { const c = Date.now() - 600e3; for (const [h, t] of onlineNow) if (t < c) onlineNow.delete(h); for (const k of Array.from(statDays.keys())) if (Date.now() - Date.parse(k) > 45 * 86400e3) statDays.delete(k); }, 300e3).unref();
+function statsView() {
+  const now = Date.now(), days = [];
+  for (let i = 29; i >= 0; i--) {
+    const k = dayKey(now - i * 86400e3), d = statDays.get(k);
+    days.push({ day: k, views: d ? d.v : 0, visitors: d ? d.u.size : 0 });
+  }
+  const sum = (n, f) => days.slice(-n).reduce((a, x) => a + x[f], 0);
+  const tok = {}, ref = {};
+  for (const x of days.slice(-7)) { const d = statDays.get(x.day); if (!d) continue; for (const t of Object.keys(d.tok)) tok[t] = (tok[t] || 0) + d.tok[t]; for (const r of Object.keys(d.ref)) ref[r] = (ref[r] || 0) + d.ref[r]; }
+  const top = (o, n) => Object.keys(o).sort((a, b) => o[b] - o[a]).slice(0, n);
+  return {
+    online: Array.from(onlineNow.values()).filter((t) => now - t < 300e3).length,
+    today: days[29], yesterday: days[28],
+    week: { views: sum(7, 'views'), visitors: sum(7, 'visitors') },
+    month: { views: sum(30, 'views'), visitors: sum(30, 'visitors') },
+    days,
+    topTokens: top(tok, 10).map((id) => { const i = tokenInfo(id); return { id, sym: i.sym, name: i.name, views: tok[id] }; }),
+    referrers: top(ref, 8).map((h) => ({ host: h, views: ref[h] })),
+    db: !!db,
+  };
+}
+
 const server = http.createServer((req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end(); }
@@ -1239,12 +1318,14 @@ const server = http.createServer((req, res) => {
   if (req.method === 'POST' && (p === '/api/socials/submit' || p.startsWith('/api/admin/'))) return handlePost(req, res, p);
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
 
+  if (p === '/' || p === '/index.html') statHit(req, 'page');
   if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods });
 
   if (p.startsWith('/api/')) {
     const ip = ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?';
     if (limited(ip)) return sendJson(res, 429, { error: 'rate limited' });
     if (p === '/api/tokens') {
+      statHit(req, 'list');
       return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, tokens: listView() });
     }
     if (p === '/api/xrs') {
@@ -1272,6 +1353,7 @@ const server = http.createServer((req, res) => {
     if (p.startsWith('/api/token/')) {
       const id = decodeURIComponent(p.slice('/api/token/'.length)).toLowerCase();
       if (!LP_ID_RE.test(id)) return sendJson(res, 400, { error: 'bad id' });
+      statHit(req, 'token', id);
       detailView(id, url.searchParams.get('tf'))
         .then((d) => (d ? sendJson(res, 200, d) : sendJson(res, 404, { error: 'not found' })))
         .catch(() => sendJson(res, 500, { error: 'failed' }));
@@ -1295,10 +1377,12 @@ const server = http.createServer((req, res) => {
   res.end('Not found');
 });
 
+process.on('SIGTERM', () => { try { statsSave(); } catch (e) {} setTimeout(() => process.exit(0), 800); });
 process.on('unhandledRejection', (e) => console.log('[unhandled] ' + (e && e.message)));
 
 (async () => {
   server.listen(PORT, () => console.log('[server] listening on ' + PORT));
   await initDb();
+  await statsLoad();
   loop();
 })();

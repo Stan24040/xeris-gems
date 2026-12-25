@@ -135,11 +135,36 @@
     var acts2 = el('div', 'acts'); acts2.appendChild(save2); acts2.appendChild(reset2); out.appendChild(acts2);
     if (arguments[1]) { sel.value = arguments[1]; fill(); sel2.value = arguments[1]; fill2(); }
   }
+  function renderStats(s) {
+    var out = $('#out'), box = el('div', 'stx');
+    box.appendChild(el('h2', null, 'Site stats'));
+    var g = el('div', 'stg');
+    function tile(label, big, sub) { var t = el('div', 'stt'); t.appendChild(el('span', null, label)); t.appendChild(el('b', null, String(big))); if (sub) t.appendChild(el('i', null, sub)); g.appendChild(t); }
+    tile('Online now', s.online, 'last 5 min');
+    tile('Visitors today', s.today.visitors, s.today.views + ' page loads');
+    tile('Yesterday', s.yesterday.visitors, s.yesterday.views + ' page loads');
+    tile('Last 7 days', s.week.visitors, s.week.views + ' page loads');
+    tile('Last 30 days', s.month.visitors, s.month.views + ' page loads');
+    box.appendChild(g);
+    var max = 1; s.days.forEach(function (d) { if (d.visitors > max) max = d.visitors; });
+    var bars = el('div', 'stb');
+    s.days.forEach(function (d) { var b = el('div', 'sbar'); b.style.height = Math.max(3, Math.round(d.visitors / max * 100)) + '%'; b.title = d.day + ': ' + d.visitors + ' visitors, ' + d.views + ' page loads'; bars.appendChild(b); });
+    box.appendChild(bars);
+    box.appendChild(el('p', 'desc', 'Daily visitors, last 30 days (oldest on the left). A visitor is counted once per day. The 7 and 30 day totals add up the daily counts, so someone who comes back on 3 days counts 3 times.'));
+    box.appendChild(el('h2', null, 'Most opened tokens (7 days)'));
+    if (!s.topTokens.length) box.appendChild(el('p', 'desc', 'No token views yet.'));
+    s.topTokens.forEach(function (t, i) { box.appendChild(el('p', 'stl', (i + 1) + '. ' + t.sym + (t.name ? ' (' + t.name + ')' : '') + ' - ' + t.views + (t.views === 1 ? ' visitor' : ' visitors'))); });
+    box.appendChild(el('h2', null, 'Where visitors came from (7 days)'));
+    if (!s.referrers.length) box.appendChild(el('p', 'desc', 'No outside links yet. Visits from apps like X or Telegram often show no source.'));
+    s.referrers.forEach(function (r) { box.appendChild(el('p', 'stl', r.host + ' - ' + r.views)); });
+    if (!s.db) box.appendChild(el('p', 'desc', 'The database is not connected, so these numbers reset whenever the site restarts.'));
+    out.insertBefore(box, out.firstChild);
+  }
   async function load(keep) {
     key = $('#key').value;
     if (!key) { say('Enter the admin key'); return; }
     say('Loading...');
-    try { var d = await api('/api/admin/list'); render(d, typeof keep === 'string' ? keep : null); say(''); }
+    try { var d = await api('/api/admin/list'); render(d, typeof keep === 'string' ? keep : null); try { renderStats(await api('/api/admin/stats')); } catch (e2) {} say(''); }
     catch (e) { say(e.message); }
   }
   $('#load').addEventListener('click', function () { load(); });

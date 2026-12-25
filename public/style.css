@@ -348,3 +348,13 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 .up,.box b .up,.cell b.up,.box b.up,.wt b.up,.hb.up,b.up,span.up{color:#2ee59d}
 .down,.box b .down,.cell b.down,.box b.down,.wt b.down,.hb.down,b.down,span.down{color:#ff5470}
 .flat,.box b .flat,.cell b.flat,.box b.flat{color:#b4c2e8}
+
+/* admin: site stats */
+.stg{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:10px 0}
+.stt{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+.stt span{display:block;font-size:12px;font-weight:700;color:#b4c2e8;letter-spacing:.04em}
+.stt b{display:block;font-size:28px;font-weight:800;color:#fff;margin:2px 0}
+.stt i{display:block;font-style:normal;font-size:12px;color:#8ea0d4}
+.stb{display:flex;align-items:flex-end;gap:3px;height:90px;padding:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.sbar{flex:1;background:linear-gradient(180deg,#5b82ff,#b08cff);border-radius:3px 3px 0 0;min-width:2px}
+.stl{font-size:14px;margin:6px 0;color:#dbe6ff}
