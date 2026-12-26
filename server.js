@@ -498,7 +498,9 @@ function view(rec, newest) {
   const c24 = windowChange(rec, 24 * 3600e3, now, usd);
   const age = ageMs(m.created_slot);
   const v24x = volSince(rec, now - 86400e3);
+  const bo = boostOf(rec.id);
   const out = {
+    boost: bo.mult, boost_until: bo.until,
     id: rec.id, sym: m.sym, name: m.name, img: m.img, status: rec.last.mode,
     price_xrs: m.px, price_usd: usd,
     // Same as Xeris: on the bonding curve market cap = tokens sold x price; on the DEX = total supply x price.
@@ -1180,6 +1182,24 @@ function handlePost(req, res, p) {
     });
   }
 
+  if (p === '/api/vote') {
+    if (recent(voteHits, ip, 3600e3).length >= 40) return sendJson(res, 429, { error: 'Too many votes. Try again later.' }, true);
+    return readJson(req, res, 512, (b) => {
+      const id = String(b.id || '').toLowerCase(), r = String(b.r || '');
+      if (id !== 'xrs' && !(tokens.get(id) && tokens.get(id).m)) return sendJson(res, 404, { error: 'Unknown token' }, true);
+      if (!REACTS.includes(r) && r !== 'none') return sendJson(res, 400, { error: 'Bad vote' }, true);
+      const ua = String(req.headers['user-agent'] || '');
+      if (!ua || BOT_RE.test(ua)) return sendJson(res, 400, { error: 'Not allowed' }, true);
+      let m = votes.get(id); if (!m) { m = new Map(); votes.set(id, m); }
+      const v = voterId(req);
+      if (!m.has(v) && m.size >= 20000) return sendJson(res, 503, { error: 'Voting is full for this token' }, true);
+      voteHits.get(ip).push(Date.now());
+      if (r === 'none' || m.get(v) === r) m.delete(v); else m.set(v, r);
+      voteDirty.add(id);
+      return sendJson(res, 200, sentiment(id, req), true);
+    });
+  }
+
   // admin routes
   if (!ADMIN_KEY) return sendJson(res, 404, { error: 'not found' }, true);
   if (recent(adminFails, ip, 600e3).length >= 10) return sendJson(res, 429, { error: 'Too many attempts' }, true);
@@ -1189,7 +1209,28 @@ function handlePost(req, res, p) {
     return readJson(req, res, 512, () => {
       const pending = Array.from(pendingSoc.values()).sort((a, b) => b.t - a.t).map((e) => Object.assign(tokenInfo(e.id), { proposed: { website: e.website, x: e.x, telegram: e.telegram }, banner: pendingBanner.has(e.id), t: e.t }));
       const list = Array.from(tokens.values()).filter((r) => r.m).sort((a, b) => b.m.created_slot - a.m.created_slot).map((r) => Object.assign(tokenInfo(r.id), { override: socials.get(r.id) || null }));
-      return sendJson(res, 200, { pending, tokens: list, coins: [{ id: 'xrs', sym: 'XRS', links: xrsLinks(), banner: (overrides.get('xrs') || {}).banner || null }] }, true);
+      return sendJson(res, 200, { pending, boosts: boostsList(), packs: BOOST_PACKS, tokens: list, coins: [{ id: 'xrs', sym: 'XRS', links: xrsLinks(), banner: (overrides.get('xrs') || {}).banner || null }] }, true);
+    });
+  }
+  if (p === '/api/admin/boost') {
+    return readJson(req, res, 1024, (b) => {
+      const id = String(b.id || '').toLowerCase();
+      if (!LP_ID_RE.test(id) || !tokens.get(id) || !tokens.get(id).m) return sendJson(res, 404, { error: 'Unknown token' }, true);
+      const mult = Math.round(Number(b.mult)), hours = Number(b.hours);
+      if (!(mult >= 1 && mult <= 10000)) return sendJson(res, 400, { error: 'Boost size must be 1 to 10000' }, true);
+      if (!(hours >= 1 && hours <= 720)) return sendJson(res, 400, { error: 'Hours must be 1 to 720' }, true);
+      const e = { mult, until: Date.now() + Math.round(hours * 3600e3), t: Date.now() };
+      const a2 = boosts.get(id) || []; a2.push(e); boosts.set(id, a2);
+      if (db) db.collection('boosts').insertOne({ id, mult, until: e.until, t: e.t, d: new Date(e.until) }).catch((x) => console.log('[db] boost save failed: ' + x.message));
+      return sendJson(res, 200, { ok: true, boosts: boostsList() }, true);
+    });
+  }
+  if (p === '/api/admin/boost-clear') {
+    return readJson(req, res, 512, (b) => {
+      const id = String(b.id || '').toLowerCase();
+      boosts.delete(id);
+      if (db) db.collection('boosts').deleteMany({ id }).catch((x) => console.log('[db] boost clear failed: ' + x.message));
+      return sendJson(res, 200, { ok: true, boosts: boostsList() }, true);
     });
   }
   if (p === '/api/admin/stats') return sendJson(res, 200, statsView(), true);
@@ -1344,11 +1385,70 @@ function statsView() {
   };
 }
 
+// ── Boosts and community sentiment ──────────────────────────────────────────
+// Boosts are granted by the admin (after payment) and rank a token higher in Trending while active.
+const BOOST_PACKS = [{ mult: 10, hours: 6, xrs: 10 }, { mult: 30, hours: 6, xrs: 30 }, { mult: 50, hours: 12, xrs: 50 }, { mult: 100, hours: 12, xrs: 100 }, { mult: 500, hours: 24, xrs: 200 }];
+const BOOST_WALLET = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(process.env.BOOST_WALLET || '') ? process.env.BOOST_WALLET : '6orU3JEWpEyQTq8cFmMbdyhavMFVF3ohXaEpm9o4EfSb';
+const BOOST_CONTACT = /^https:\/\//.test(process.env.BOOST_CONTACT || '') ? process.env.BOOST_CONTACT : 'https://t.me/Gemtools01';
+const boosts = new Map(); // token id -> [{ mult, until, t }]
+function boostOf(id) {
+  const a = boosts.get(id);
+  if (!a) return { mult: 0, until: 0 };
+  const now = Date.now(), keep = [];
+  let mult = 0, until = 0;
+  for (const b of a) if (b.until > now) { mult += b.mult; if (b.until > until) until = b.until; keep.push(b); }
+  if (keep.length !== a.length) { if (keep.length) boosts.set(id, keep); else boosts.delete(id); }
+  return { mult, until };
+}
+function boostsList() {
+  const out = [];
+  for (const id of Array.from(boosts.keys())) { const b = boostOf(id); if (b.mult) out.push(Object.assign({ id }, tokenInfo(id), b)); }
+  return out.sort((a, b) => b.mult - a.mult);
+}
+const REACTS = ['rocket', 'fire', 'poop', 'flag'];
+const votes = new Map();      // token id -> Map(voter hash -> reaction)
+const voteDirty = new Set();
+const voteHits = new Map();
+const voterId = (req) => crypto.createHash('sha256').update(STAT_SALT + 'v|' + getIp(req) + String(req.headers['user-agent'] || '')).digest('hex').slice(0, 16);
+function sentiment(id, req) {
+  const m = votes.get(id), out = { rocket: 0, fire: 0, poop: 0, flag: 0, mine: null };
+  if (m) { for (const r of m.values()) if (out[r] != null) out[r]++; if (req) out.mine = m.get(voterId(req)) || null; }
+  return out;
+}
+async function boostVoteLoad() {
+  if (!db) return;
+  try {
+    await db.collection('boosts').createIndex({ d: 1 }, { expireAfterSeconds: 3 * 86400 });
+    for (const x of await db.collection('boosts').find({ until: { $gt: Date.now() } }).toArray()) {
+      if (!x || typeof x.id !== 'string') continue;
+      const a = boosts.get(x.id) || []; a.push({ mult: num(x.mult), until: num(x.until), t: num(x.t) }); boosts.set(x.id, a);
+    }
+    console.log('[db] boosts loaded: ' + boosts.size);
+  } catch (e) { console.log('[db] boosts load failed: ' + e.message); }
+  try {
+    for (const x of await db.collection('votes').find({}).toArray()) {
+      if (!x || typeof x._id !== 'string' || !x.v) continue;
+      const m = new Map(); for (const k of Object.keys(x.v)) if (REACTS.includes(x.v[k])) m.set(k, x.v[k]); votes.set(x._id, m);
+    }
+    console.log('[db] votes loaded: ' + votes.size);
+  } catch (e) { console.log('[db] votes load failed: ' + e.message); }
+}
+function votesSave() {
+  if (!db) return;
+  for (const id of Array.from(voteDirty)) {
+    voteDirty.delete(id);
+    const m = votes.get(id); if (!m) continue;
+    db.collection('votes').updateOne({ _id: id }, { $set: { v: Object.fromEntries(m) } }, { upsert: true }).catch((e) => { voteDirty.add(id); console.log('[db] votes save failed: ' + e.message); });
+  }
+}
+setInterval(votesSave, 30e3).unref();
+setInterval(() => { const now = Date.now(); for (const [k, a] of voteHits) { const keep = a.filter((t) => now - t < 3600e3); if (keep.length) voteHits.set(k, keep); else voteHits.delete(k); } }, 600e3).unref();
+
 const server = http.createServer((req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end(); }
   const p = url.pathname;
-  if (req.method === 'POST' && (p === '/api/socials/submit' || p.startsWith('/api/admin/'))) return handlePost(req, res, p);
+  if (req.method === 'POST' && (p === '/api/socials/submit' || p === '/api/vote' || p.startsWith('/api/admin/'))) return handlePost(req, res, p);
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
 
   if (p === '/' || p === '/index.html') statHit(req, 'page');
@@ -1360,11 +1460,16 @@ const server = http.createServer((req, res) => {
     if (p === '/api/tokens') {
       statHit(req, 'list');
       let profiles = 0; for (const [tid, r] of tokens) if (r.m && (overrides.has(tid) || socials.has(tid))) profiles++;
-      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, tokens: listView() });
+      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, tokens: listView() });
     }
     if (p === '/api/xrs') {
       const v = xrsView(url.searchParams.get('tf'));
       return v ? sendJson(res, 200, v) : sendJson(res, 503, { error: 'no data yet' });
+    }
+    if (p.startsWith('/api/sentiment/')) {
+      const id = decodeURIComponent(p.slice('/api/sentiment/'.length)).toLowerCase();
+      if (id !== 'xrs' && !(tokens.get(id) && tokens.get(id).m)) return sendJson(res, 404, { error: 'unknown token' }, true);
+      return sendJson(res, 200, sentiment(id, req), true);
     }
     if (p.startsWith('/api/trades/')) {
       const id = decodeURIComponent(p.slice('/api/trades/'.length)).toLowerCase();
@@ -1411,12 +1516,13 @@ const server = http.createServer((req, res) => {
   res.end('Not found');
 });
 
-process.on('SIGTERM', () => { try { statsSave(); } catch (e) {} setTimeout(() => process.exit(0), 800); });
+process.on('SIGTERM', () => { try { statsSave(); votesSave(); } catch (e) {} setTimeout(() => process.exit(0), 800); });
 process.on('unhandledRejection', (e) => console.log('[unhandled] ' + (e && e.message)));
 
 (async () => {
   server.listen(PORT, () => console.log('[server] listening on ' + PORT));
   await initDb();
   await statsLoad();
+  await boostVoteLoad();
   loop();
 })();

@@ -76,6 +76,7 @@
       no.onclick = async function () { try { await api('/api/admin/reject', { id: e.id }); say('Rejected ' + e.sym); load(); } catch (x) { say(x.message); } };
       acts.appendChild(ok); acts.appendChild(no); c.appendChild(acts); out.appendChild(c);
     });
+    renderBoosts(data);
     out.appendChild(el('h2', null, 'Set links directly'));
     var sel = el('select'); var setList = (data.coins || []).concat(data.tokens); setList.forEach(function (t) { var o = el('option', null, t.sym + ' - ' + t.id); o.value = t.id; sel.appendChild(o); });
     out.appendChild(sel);
@@ -134,6 +135,35 @@
     };
     var acts2 = el('div', 'acts'); acts2.appendChild(save2); acts2.appendChild(reset2); out.appendChild(acts2);
     if (arguments[1]) { sel.value = arguments[1]; fill(); sel2.value = arguments[1]; fill2(); }
+  }
+  function renderBoosts(data) {
+    var out = $('#out');
+    out.appendChild(el('h2', null, 'Boosts'));
+    out.appendChild(el('p', 'desc', 'Boosted tokens rank at the top of Trending, bigger boost first. Boosts on the same token add up and end on their own.'));
+    var bs = data.boosts || [];
+    if (!bs.length) out.appendChild(el('p', 'desc', 'No active boosts.'));
+    bs.forEach(function (b) {
+      var c = el('div', 'card');
+      var mins = Math.max(0, Math.round((b.until - Date.now()) / 60000));
+      c.appendChild(el('p', null, b.sym + ' - ' + b.mult + 'x boost'));
+      c.appendChild(el('p', 'desc', 'Ends in ' + Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm'));
+      var rm = el('button', 'btn ghost', 'Remove boost'); rm.type = 'button';
+      rm.onclick = async function () { try { await api('/api/admin/boost-clear', { id: b.id }); say('Boost removed'); load(); } catch (e) { say(e.message); } };
+      c.appendChild(el('div', 'acts')).appendChild(rm); out.appendChild(c);
+    });
+    var sel = el('select'); data.tokens.forEach(function (t) { var o = el('option', null, t.sym + ' - ' + t.id); o.value = t.id; sel.appendChild(o); });
+    var pk = el('select'); (data.packs || []).forEach(function (p, i) { var o = el('option', null, p.mult + 'x for ' + p.hours + ' hours (' + p.xrs + ' XRS)'); o.value = String(i); pk.appendChild(o); });
+    var mult = el('input'), hrs = el('input');
+    mult.type = hrs.type = 'number'; mult.placeholder = 'Boost size (1 to 10000)'; hrs.placeholder = 'Hours (1 to 720)';
+    function fillPack() { var p = (data.packs || [])[+pk.value]; if (p) { mult.value = p.mult; hrs.value = p.hours; } }
+    pk.onchange = fillPack; fillPack();
+    out.appendChild(el('label', null, 'Token')); out.appendChild(sel);
+    out.appendChild(el('label', null, 'Pack')); out.appendChild(pk);
+    out.appendChild(el('label', null, 'Boost size')); out.appendChild(mult);
+    out.appendChild(el('label', null, 'Hours')); out.appendChild(hrs);
+    var go = el('button', 'btn', 'Give boost'); go.type = 'button';
+    go.onclick = async function () { try { await api('/api/admin/boost', { id: sel.value, mult: mult.value, hours: hrs.value }); say('Boost added'); load(); } catch (e) { say(e.message); } };
+    out.appendChild(el('div', 'acts')).appendChild(go);
   }
   function renderStats(s) {
     var out = $('#out'), box = el('div', 'stx');

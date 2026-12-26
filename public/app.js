@@ -1,7 +1,7 @@
 'use strict';
 // All text from the API is inserted with textContent (never innerHTML).
 
-const TABS = [['trending', 'Trending'], ['gems', 'Gem Finder'], ['new', 'New'], ['graduating', 'Graduating'], ['graduated', 'Graduated']];
+const TABS = [['trending', 'Trending'], ['watch', '★ Watchlist'], ['movers', 'Movers'], ['gems', 'Gem Finder'], ['new', 'New'], ['graduating', 'Graduating'], ['graduated', 'Graduated'], ['multi', 'Multicharts']];
 const GEM_LABEL = { graduating: 'Near graduation', new: 'New launch', buying: 'Buying activity', fresh: 'Fresh graduate' };
 const HINTS = {
   trending: 'Most traded in the last 24h (estimated).',
@@ -9,11 +9,15 @@ const HINTS = {
   new: 'Newest launches first.',
   graduating: 'Bonding-curve tokens closest to moving to the DEX.',
   graduated: 'Tokens now trading on the Xeris DEX pool.',
+  watch: 'Tokens you starred. Saved on this device only.',
+  movers: 'Biggest price moves, from prices this screener has recorded.',
+  multi: 'Watch up to 4 charts at once.',
 };
-let state = { tokens: [], bot: '', profiles: 0, xrsUsd: 0, updated: 0, ready: false };
+let state = { tokens: [], bot: '', boost: { packs: [], contact: '' }, profiles: 0, xrsUsd: 0, updated: 0, ready: false };
 let tab = 'trending';
 let query = '';
 let openId = null;
+let moverSide = 'gain', moverWin = 'chg24h';
 
 function add(el, c) {
   if (c == null || c === false) return;
@@ -173,14 +177,135 @@ function socialForm(t) {
   return wrap;
 }
 
+
+// ── Watchlist, multicharts (saved on this device) ───────────────────────────
+function lsGet(k) { try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 200) : []; } catch (e) { return []; } }
+function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+const watchGet = () => lsGet('gem_watch');
+const watchHas = (id) => watchGet().indexOf(id) >= 0;
+function watchToggle(id) { const w = watchGet(), i = w.indexOf(id); if (i >= 0) w.splice(i, 1); else w.push(id); lsSet('gem_watch', w); return i < 0; }
+const multiGet = () => lsGet('gem_multi').slice(0, 4);
+function starBtn(id) {
+  const b = h('button', { class: 'starb' + (watchHas(id) ? ' on' : ''), type: 'button', 'aria-label': 'Add to watchlist', title: 'Watchlist' }, watchHas(id) ? '★' : '☆');
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const on = watchToggle(id);
+    b.textContent = on ? '★' : '☆'; b.className = 'starb' + (on ? ' on' : '');
+    if (tab === 'watch') render();
+  });
+  b.addEventListener('keydown', (e) => e.stopPropagation());
+  return b;
+}
+function fmtLeft(ms) { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'; }
+
+function sentimentBox(id) {
+  const wrap = h('div', { class: 'sent' }), rowEl = h('div', { class: 'react' }), msg = h('div', { class: 'note' });
+  const defs = [['rocket', '🚀', 'To the moon'], ['fire', '🔥', 'Bullish'], ['poop', '💩', 'Bad'], ['flag', '🚩', 'Red flag']];
+  const btns = {}; let cur = { rocket: 0, fire: 0, poop: 0, flag: 0, mine: null }, busy = false;
+  const paint = () => defs.forEach(([k, e]) => { btns[k].textContent = ''; btns[k].append(h('span', { class: 're' }, e), h('b', null, String(cur[k] || 0))); btns[k].className = 'rbtn' + (cur.mine === k ? ' on' : ''); });
+  defs.forEach(([k, , name]) => {
+    btns[k] = h('button', { type: 'button', class: 'rbtn', title: name, 'aria-label': name });
+    btns[k].addEventListener('click', async () => {
+      if (busy) return; busy = true; msg.textContent = '';
+      try {
+        const r = await fetch('/api/vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, r: k }) });
+        const j = await r.json().catch(() => ({}));
+        if (r.ok) { cur = j; paint(); } else msg.textContent = j.error || 'Could not save your vote.';
+      } catch (e) { msg.textContent = 'Network error. Try again.'; }
+      busy = false;
+    });
+    rowEl.appendChild(btns[k]);
+  });
+  paint();
+  fetch('/api/sentiment/' + encodeURIComponent(id)).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) { cur = j; paint(); } }).catch(() => {});
+  wrap.append(h('div', { class: 'sl' }, 'Community sentiment'), rowEl, msg);
+  return wrap;
+}
+
+function boostBox(t) {
+  const wrap = h('div', { class: 'boostw' }), top = h('div', { class: 'actrow' });
+  const btn = h('button', { class: 'boostb', type: 'button' }, '⚡ Boost');
+  const mc = h('button', { class: 'mcb', type: 'button' }, multiGet().indexOf(t.id) >= 0 ? '✓ In Multicharts' : '＋ Multicharts');
+  mc.addEventListener('click', () => {
+    const m = multiGet(), i = m.indexOf(t.id);
+    if (i >= 0) m.splice(i, 1); else if (m.length >= 4) { mc.textContent = 'Max 4 charts'; return; } else m.push(t.id);
+    lsSet('gem_multi', m); mc.textContent = i >= 0 ? '＋ Multicharts' : '✓ In Multicharts';
+  });
+  top.append(btn, mc);
+  const panel = h('div', { class: 'boostp' }); panel.hidden = true;
+  const b = state.boost || { packs: [], contact: '' };
+  panel.append(h('h3', null, '⚡ Boost ' + t.sym), h('p', null, 'Boosted tokens appear at the top of Trending while the boost lasts. Bigger packs rank higher, and boosts add up.'));
+  if (t.boost > 0) panel.append(h('div', { class: 'bnow' }, 'Boosted now: ⚡ ' + t.boost + 'x · ends in ' + fmtLeft(t.boost_until - Date.now())));
+  const g = h('div', { class: 'bpacks' });
+  (b.packs || []).forEach((p) => g.append(h('div', { class: 'bp' }, h('b', null, '⚡ ' + p.mult + 'x'), h('span', { class: 'bpr' }, p.xrs + ' XRS'), h('span', null, p.hours + ' hours'))));
+  panel.append(g);
+  if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(b.wallet || '')) {
+    const cp = h('button', { class: 'mini', type: 'button' }, 'Copy');
+    cp.addEventListener('click', () => { try { navigator.clipboard.writeText(b.wallet); cp.textContent = 'Copied'; } catch (e) { cp.textContent = 'Select manually'; } });
+    panel.append(h('div', { class: 'bwl' }, 'How to pay'), h('p', { class: 'note' }, 'Send the XRS price of your pack to this wallet on the Xeris network:'), h('div', { class: 'bwa' }, h('code', null, b.wallet), cp));
+  }
+  if (/^https:\/\//.test(b.contact || '')) panel.append(h('a', { class: 'btn', href: b.contact, target: '_blank', rel: 'noopener noreferrer' }, 'Buy a boost on Telegram'), h('p', { class: 'note' }, 'After paying, message us the token symbol, the pack and your transaction link. The boost starts once we confirm your payment.'));
+  btn.addEventListener('click', () => { panel.hidden = !panel.hidden; });
+  wrap.append(top, panel);
+  return wrap;
+}
+
+function moversView(list) {
+  const bar = h('div', { class: 'mvbar' });
+  const seg = (items, cur, set) => { const s = h('div', { class: 'seg' }); items.forEach(([k, l]) => { const b = h('button', { type: 'button', class: k === cur ? 'on' : '' }, l); b.addEventListener('click', () => { set(k); render(); }); s.appendChild(b); }); return s; };
+  bar.append(seg([['gain', '▲ Gainers'], ['lose', '▼ Losers']], moverSide, (k) => { moverSide = k; }), seg([['chg1h', '1H'], ['chg6h', '6H'], ['chg24h', '24H']], moverWin, (k) => { moverWin = k; }));
+  list.appendChild(bar);
+  let a = state.tokens.filter((t) => t[moverWin] != null);
+  a = moverSide === 'gain' ? a.filter((t) => t[moverWin] > 0).sort((x, y) => y[moverWin] - x[moverWin]) : a.filter((t) => t[moverWin] < 0).sort((x, y) => x[moverWin] - y[moverWin]);
+  a = a.slice(0, 50);
+  if (!a.length) list.appendChild(h('div', { class: 'empty' }, 'No ' + (moverSide === 'gain' ? 'gainers' : 'losers') + ' for this period yet. Price changes appear as history builds.'));
+  else a.forEach((t) => list.appendChild(row(t)));
+}
+
+function multiCell(id) {
+  const cell = h('div', { class: 'mcell' }), head = h('div', { class: 'mhead' });
+  const t = state.tokens.find((x) => x.id === id);
+  const sym = id === 'xrs' ? 'XRS' : t ? t.sym : id.slice(0, 8);
+  const price = id === 'xrs' ? '$' + (state.xrsUsd || 0).toFixed(4) : t ? fmtPrice(t.price_usd) : '';
+  const op = h('button', { class: 'mini', type: 'button' }, 'Open');
+  op.addEventListener('click', () => (id === 'xrs' ? openXrs() : openDetail(id)));
+  const rm = h('button', { class: 'mini', type: 'button', 'aria-label': 'Remove chart' }, '✕');
+  rm.addEventListener('click', () => { lsSet('gem_multi', multiGet().filter((x) => x !== id)); render(); });
+  head.append(h('b', null, sym), h('span', { class: 'mp' }, price), t ? pctSpan(t.chg24h != null ? t.chg24h : t.chg6h) : '', h('span', { class: 'sp' }), op, rm);
+  const body = h('div', { class: 'empty' }, 'Loading chart…');
+  cell.append(head, body);
+  const url = id === 'xrs' ? '/api/xrs' : '/api/token/' + encodeURIComponent(id);
+  fetch(url).then((r) => { if (!r.ok) throw new Error(); return r.json(); }).then((j) => {
+    if (!cell.isConnected && !body.isConnected) return;
+    body.replaceWith(chartBox(url, j.candles, j.mc_candles || [], j.tf || '5m', j.since, !!(j.mc_candles && j.mc_candles.length), !!j.mc_est, id === 'xrs'));
+  }).catch(() => { body.textContent = 'Could not load this chart.'; });
+  return cell;
+}
+function multiView(list) {
+  const ids = multiGet(), wrap = h('div', { class: 'multi' });
+  wrap.dataset.key = ids.join(',');
+  const sel = h('select', { class: 'msel' }, h('option', { value: '' }, ids.length >= 4 ? 'Maximum 4 charts' : 'Add a token…'), h('option', { value: 'xrs' }, 'XRS'));
+  state.tokens.slice().sort((x, y) => (y.vol24 - x.vol24) || (y.mcap - x.mcap)).forEach((t) => sel.appendChild(h('option', { value: t.id }, t.sym + ' · ' + t.name)));
+  sel.disabled = ids.length >= 4;
+  sel.addEventListener('change', () => { const v = sel.value, m = multiGet(); if (v && m.indexOf(v) < 0 && m.length < 4) { m.push(v); lsSet('gem_multi', m); render(); } });
+  const reload = h('button', { class: 'mini', type: 'button' }, 'Refresh');
+  reload.addEventListener('click', () => { list.textContent = ''; multiView(list); });
+  wrap.appendChild(h('div', { class: 'mtop' }, sel, reload));
+  if (!ids.length) wrap.appendChild(h('div', { class: 'empty' }, 'Pick up to 4 tokens above to watch their charts together. You can also tap "Multicharts" on a token page.'));
+  const grid = h('div', { class: 'mgrid' });
+  ids.forEach((id) => grid.appendChild(multiCell(id)));
+  wrap.appendChild(grid);
+  list.appendChild(wrap);
+}
+
 function row(t) {
   const el = h('div', { class: 'row', role: 'button', tabindex: '0' });
   el.appendChild(h('div', { class: 'head' },
     h('div', { class: 'who' }, avatar(t),
       h('div', { class: 'nm' },
-        h('div', { class: 'sym' }, t.sym, socLinks(t.links), h('span', { class: 'tag ' + t.status }, STATUS[t.status] || t.status)),
+        h('div', { class: 'sym' }, t.sym, socLinks(t.links), h('span', { class: 'tag ' + t.status }, STATUS[t.status] || t.status), t.boost > 0 ? h('span', { class: 'bchip', title: 'Boosted' }, '⚡ ' + t.boost) : null),
         h('div', { class: 'sub' }, t.name))),
-    h('div', { class: 'age' }, fmtAge(t.age_h))));
+    h('div', { class: 'hr' }, starBtn(t.id), h('div', { class: 'age' }, fmtAge(t.age_h)))));
   el.appendChild(h('div', { class: 'stats' },
     cell(fmtPrice(t.price_usd), 'PRICE'),
     cell(fmtUsd(t.mcap), 'MCAP'),
@@ -206,7 +331,8 @@ function sorted() {
   else if (tab === 'new') a.sort((x, y) => y.created_slot - x.created_slot);
   else if (tab === 'graduating') a = a.filter((t) => t.status === 'curve' && t.progress >= 50).sort((x, y) => y.progress - x.progress);
   else if (tab === 'graduated') a = a.filter((t) => t.status === 'graduated').sort((x, y) => y.mcap - x.mcap);
-  else a.sort((x, y) => (y.vol24 - x.vol24) || ((y.trades1h || 0) - (x.trades1h || 0)) || (y.mcap - x.mcap));
+  else if (tab === 'watch') { const w = watchGet(); a = a.filter((t) => w.indexOf(t.id) >= 0).sort((x, y) => (y.vol24 - x.vol24) || (y.mcap - x.mcap)); }
+  else { a.sort((x, y) => (y.vol24 - x.vol24) || ((y.trades1h || 0) - (x.trades1h || 0)) || (y.mcap - x.mcap)); a.sort((x, y) => (y.boost || 0) - (x.boost || 0)); }
   const q = query.trim().toLowerCase();
   if (q) a = state.tokens.filter((t) => t.sym.toLowerCase().includes(q) || t.name.toLowerCase().includes(q) || t.id.includes(q));
   return a;
@@ -223,12 +349,17 @@ function render() {
   });
   $('#hint').textContent = query ? 'Search results' : HINTS[tab];
   const list = $('#list');
-  list.textContent = '';
+  const keepMulti = tab === 'multi' && !query && list.firstChild && list.firstChild.className === 'multi' && list.firstChild.dataset.key === multiGet().join(',');
+  if (!keepMulti) list.textContent = '';
   if (!state.ready) { list.appendChild(h('div', { class: 'empty' }, 'Loading tokens…')); return; }
-  const items = sorted();
-  if (!items.length) {
-    list.appendChild(h('div', { class: 'empty' }, query ? 'No token matches that search.' : tab === 'gems' ? 'No gems right now. Check back soon.' : 'Nothing here yet.'));
-  } else items.forEach((t) => list.appendChild(row(t)));
+  if (!query && tab === 'multi') { if (!keepMulti) multiView(list); }
+  else if (!query && tab === 'movers') moversView(list);
+  else {
+    const items = sorted();
+    if (!items.length) {
+      list.appendChild(h('div', { class: 'empty' }, query ? 'No token matches that search.' : tab === 'gems' ? 'No gems right now. Check back soon.' : tab === 'watch' ? 'Your watchlist is empty. Tap the ☆ on any token to add it.' : 'Nothing here yet.'));
+    } else items.forEach((t) => list.appendChild(row(t)));
+  }
   const pf = $('#profs');
   pf.textContent = '';
   pf.hidden = !state.profiles;
@@ -446,9 +577,11 @@ async function openDetail(id) {
   const sheet = h('div', { class: 'sheet' });
   sheet.appendChild(closeBtn());
   sheet.appendChild(bannerEl(t.banner));
-  sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links)), h('div', { class: 'sub' }, t.name))));
+  sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links), t.boost > 0 ? h('span', { class: 'bchip' }, '⚡ ' + t.boost) : null), h('div', { class: 'sub' }, t.name)), starBtn(t.id)));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
+  sheet.appendChild(boostBox(t));
+  sheet.appendChild(sentimentBox(t.id));
   sheet.appendChild(chartBox('/api/token/' + encodeURIComponent(t.id), t.candles, t.mc_candles || [], t.tf || '5m', t.since, !!(t.mc_candles && t.mc_candles.length), !!t.mc_est));
   const c = chips(t, true); if (c) sheet.appendChild(c);
   sheet.appendChild(h('div', { class: 'grid2' },
@@ -695,6 +828,7 @@ async function openXrs() {
   sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: 'XRS', img: '/xrs.png' }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, 'XRS'), socLinks(t.links)), h('div', { class: 'sub' }, 'Xeris · native coin'))));
   sheet.appendChild(h('div', { class: 'big' }, '$' + (t.price_usd >= 1 ? t.price_usd.toFixed(2) : t.price_usd.toPrecision(4))));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
+  sheet.appendChild(sentimentBox('xrs'));
   sheet.appendChild(chartBox('/api/xrs', t.candles, t.mc_candles || [], t.tf || '5m', t.since, !!(t.mc_candles && t.mc_candles.length), false, true));
   const ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
   const boxes = [];
@@ -743,7 +877,7 @@ async function refresh() {
     const r = await fetch('/api/tokens');
     if (!r.ok) throw new Error();
     const j = await r.json();
-    state = { tokens: j.tokens || [], bot: j.bot || '', profiles: j.profiles || 0, xrsUsd: j.xrsUsd || 0, updated: j.updated || 0, ready: !!j.ready };
+    state = { tokens: j.tokens || [], bot: j.bot || '', boost: j.boost || { packs: [], contact: '' }, profiles: j.profiles || 0, xrsUsd: j.xrsUsd || 0, updated: j.updated || 0, ready: !!j.ready };
     if (j.site) { $('#site').textContent = j.site; document.title = j.site; }
     render();
   } catch (e) { /* keep showing the last data */ }
