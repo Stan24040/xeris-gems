@@ -71,7 +71,7 @@ function bannerEl(u) {
 }
 
 function avatar(t) {
-  const a = h('div', { class: 'apv' });
+  const a = h('div', { class: 'av' });
   if (safeImg(t.img)) {
     const im = h('img', { src: t.img, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
     im.addEventListener('error', () => { im.remove(); a.textContent = (t.sym || '?').slice(0, 1).toUpperCase(); });
