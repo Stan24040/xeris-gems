@@ -758,6 +758,7 @@ async function detailView(id, tfKey) {
     since: (() => { const x = Math.min(rec.pts && rec.pts.length ? rec.pts[0][0] : Infinity, rec.hist[0] ? rec.hist[0].t : Infinity); return Number.isFinite(x) ? x : null; })(),
     mc_est: m.mode !== 'graduated',
     ath: athOf(rec),
+    act: activityView(rec, m.px * xrsUsd),
     info,
   });
 }
@@ -823,11 +824,42 @@ function parseTrade(tx, t) {
 function addTrade(tr) {
   if (tradeSigs.has(tr.s)) return false;
   tradeSigs.add(tr.s);
+  actAdd(tr);
   const arr = tradesMem.get(tr.id) || [];
   arr.push(tr); arr.sort((x, y) => y.t - x.t);
   if (arr.length > TRADES_KEEP) arr.length = TRADES_KEEP;
   tradesMem.set(tr.id, arr);
   return true;
+}
+// ── Activity windows (5m / 1h / 6h / 24h): per-minute buckets kept for 25 hours ──
+const actMem = new Map();   // token id -> Map(minute -> { n, b, s, bv, sv, bw:Set, sw:Set })
+let actFrom = null;         // earliest time the recorded trades cover
+function actAdd(tr) {
+  if (!tr || !(tr.t > Date.now() - 25 * 3600e3)) return;
+  const mn = Math.floor(tr.t / 60000);
+  let m = actMem.get(tr.id); if (!m) { m = new Map(); actMem.set(tr.id, m); }
+  let b = m.get(mn); if (!b) { b = { n: 0, b: 0, s: 0, bv: 0, sv: 0, bw: new Set(), sw: new Set() }; m.set(mn, b); }
+  const usd = Number(tr.usd) || 0;
+  b.n++;
+  if (tr.side === 'buy') { b.b++; b.bv += usd; b.bw.add(tr.w); } else { b.s++; b.sv += usd; b.sw.add(tr.w); }
+}
+setInterval(() => { const c = Math.floor((Date.now() - 25 * 3600e3) / 60000); for (const m of actMem.values()) for (const k of Array.from(m.keys())) if (k < c) m.delete(k); }, 300e3).unref();
+function activityView(rec, usd) {
+  const now = Date.now(), m = actMem.get(rec.id), wins = {};
+  const defs = { '5m': 300e3, '1h': 3600e3, '6h': 6 * 3600e3, '24h': 86400e3 };
+  for (const k of Object.keys(defs)) {
+    const cut = now - defs[k], o = { tx: 0, buys: 0, sells: 0, vol: 0, bvol: 0, svol: 0 }, bw = new Set(), sw = new Set(), all = new Set();
+    if (m) for (const [mn, b] of m) {
+      if ((mn + 1) * 60000 <= cut) continue;
+      o.tx += b.n; o.buys += b.b; o.sells += b.s; o.bvol += b.bv; o.svol += b.sv;
+      b.bw.forEach((w) => { bw.add(w); all.add(w); }); b.sw.forEach((w) => { sw.add(w); all.add(w); });
+    }
+    o.vol = o.bvol + o.svol; o.buyers = bw.size; o.sellers = sw.size; o.traders = all.size;
+    const c = windowChange(rec, defs[k], now, usd);
+    o.chg = c ? c.pct : null;
+    wins[k] = o;
+  }
+  return { from: actFrom, wins };
 }
 async function scanTrades() {
   if (tradeScan.busy || !(slotInfo.slot > 0)) return;
@@ -835,6 +867,7 @@ async function scanTrades() {
   try {
     const head = slotInfo.slot - 3;
     if (!tradeScan.started) { tradeScan.started = true; if (!tradeScan.last) { tradeScan.last = head - BACKFILL_SLOTS; if (tradeScan.resumeTs) { const back = Math.ceil((Date.now() - tradeScan.resumeTs) / (slotInfo.msPerSlot || 4000)) + 10; if (back < BACKFILL_SLOTS) tradeScan.last = head - back; } } }
+    if (tradeScan.started && actFrom === null) { const est = Date.now() - Math.max(0, head - tradeScan.last) * (slotInfo.msPerSlot || 4000); actFrom = est; }
     // list recent blocks, newest first, until we are back at the last slot that was read
     const todo = [];
     for (let page = 1; page <= 80; page++) {
@@ -957,7 +990,7 @@ async function initDb() {
       await db.collection('trades').createIndex({ t: -1 });
       let maxSlotTs = 0;
       for (const d of await db.collection('trades').find({}).sort({ t: -1 }).limit(4000).toArray()) {
-        if (d && d.s && d.id && ['buy', 'sell'].includes(d.side)) { addTrade({ id: String(d.id), side: d.side, w: String(d.w || ''), tok: num(d.tok), xrs: num(d.xrs), usd: num(d.usd), t: num(d.t), s: String(d.s), m: String(d.m || '') }); if (num(d.t) > maxSlotTs) maxSlotTs = num(d.t); }
+        if (d && d.s && d.id && ['buy', 'sell'].includes(d.side)) { addTrade({ id: String(d.id), side: d.side, w: String(d.w || ''), tok: num(d.tok), xrs: num(d.xrs), usd: num(d.usd), t: num(d.t), s: String(d.s), m: String(d.m || '') }); if (num(d.t) > maxSlotTs) maxSlotTs = num(d.t); if (actFrom === null || num(d.t) < actFrom) actFrom = num(d.t); }
       }
       if (maxSlotTs) tradeScan.resumeTs = maxSlotTs;
     } catch (e) { console.log('[db] trades load: ' + e.message); }

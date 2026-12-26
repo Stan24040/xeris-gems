@@ -71,7 +71,7 @@ function bannerEl(u) {
 }
 
 function avatar(t) {
-  const a = h('div', { class: 'av' });
+  const a = h('div', { class: 'apv' });
   if (safeImg(t.img)) {
     const im = h('img', { src: t.img, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' });
     im.addEventListener('error', () => { im.remove(); a.textContent = (t.sym || '?').slice(0, 1).toUpperCase(); });
@@ -460,6 +460,7 @@ async function openDetail(id) {
     box('AGE', t.age_h == null ? '—' : fmtAge(t.age_h)),
     box('1H / 6H', [pctSpan(t.chg1h), ' / ', pctSpan(t.chg6h)]),
     box(t.status === 'curve' ? 'CURVE PROGRESS' : 'STATUS', t.status === 'curve' ? t.progress.toFixed(1) + '% (' + Math.round(Math.max(0, t.target - t.collected)).toLocaleString() + ' XRS to DEX)' : (STATUS[t.status] || t.status))));
+  const actEl = activityBox(t); if (actEl) sheet.appendChild(actEl);
   if (t.ath) {
     const a = t.ath, ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
     sheet.appendChild(h('div', { class: 'grid2' },
@@ -483,6 +484,48 @@ async function openDetail(id) {
   }
   sheet.appendChild(socialForm(t));
   m.textContent = ''; m.appendChild(sheet);
+}
+
+// ── Activity panel: 5M / 1H / 6H / 24H txns, volume, buyers and sellers ─────
+function activityBox(t) {
+  const act = t.act; if (!act || !act.wins) return null;
+  const keys = [['5m', '5M', 300e3], ['1h', '1H', 3600e3], ['6h', '6H', 6 * 3600e3], ['24h', '24H', 86400e3]];
+  let cur = '24h';
+  const wrap = h('div', { class: 'actp' }), tabs = h('div', { class: 'atabs' }), body = h('div', { class: 'abody' }), note = h('div', { class: 'note' });
+  const cnt = (n) => Number(n || 0).toLocaleString('en-US');
+  const usd = (n) => fmtUsd(Number(n || 0));
+  function bar(x, y) {
+    const tot = x + y, gx = tot > 0 ? x / tot : 0.5;
+    const g = h('i', { class: 'g' }), r = h('i', { class: 'r' });
+    g.style.flexGrow = String(Math.max(gx, 0.03)); r.style.flexGrow = String(Math.max(1 - gx, 0.03));
+    return h('div', { class: 'abar' }, g, r);
+  }
+  function pair(l1, v1, l2, v2, x, y) {
+    return h('div', { class: 'apair' }, h('div', { class: 'aph' }, h('span', null, l1), h('span', null, l2)), h('div', { class: 'apv' }, h('b', null, v1), h('b', null, v2)), bar(x, y));
+  }
+  function one(l, v) { return h('div', { class: 'aone' }, h('span', null, l), h('b', null, v)); }
+  function draw() {
+    const w = act.wins[cur] || {};
+    tabs.textContent = '';
+    keys.forEach((k) => {
+      const wv = act.wins[k[0]] || {};
+      const c = h('button', { class: 'atab' + (k[0] === cur ? ' on' : ''), type: 'button' }, h('span', null, k[1]), pctSpan(wv.chg));
+      c.addEventListener('click', () => { cur = k[0]; draw(); });
+      tabs.appendChild(c);
+    });
+    body.textContent = '';
+    body.appendChild(h('div', { class: 'acl' }, one('TXNS', cnt(w.tx)), one('VOLUME', usd(w.vol)), one('TRADERS', cnt(w.traders))));
+    body.appendChild(h('div', { class: 'acr' },
+      pair('BUYS', cnt(w.buys), 'SELLS', cnt(w.sells), w.buys || 0, w.sells || 0),
+      pair('BUY VOL', usd(w.bvol), 'SELL VOL', usd(w.svol), w.bvol || 0, w.svol || 0),
+      pair('BUYERS', cnt(w.buyers), 'SELLERS', cnt(w.sellers), w.buyers || 0, w.sellers || 0)));
+    const ms = keys.find((k) => k[0] === cur)[2];
+    note.textContent = act.from && act.from > Date.now() - ms ? 'Counted from trades recorded since ' + new Date(act.from).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '. Earlier trades are not included.' : '';
+    note.hidden = !note.textContent;
+  }
+  draw();
+  wrap.append(tabs, body, note);
+  return wrap;
 }
 
 // ── Token info card (dexdata style rows) ───────────────────────────────────
