@@ -828,7 +828,6 @@ async function openXrs() {
   sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: 'XRS', img: '/xrs.png' }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, 'XRS'), socLinks(t.links)), h('div', { class: 'sub' }, 'Xeris · native coin'))));
   sheet.appendChild(h('div', { class: 'big' }, '$' + (t.price_usd >= 1 ? t.price_usd.toFixed(2) : t.price_usd.toPrecision(4))));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
-  sheet.appendChild(sentimentBox('xrs'));
   sheet.appendChild(chartBox('/api/xrs', t.candles, t.mc_candles || [], t.tf || '5m', t.since, !!(t.mc_candles && t.mc_candles.length), false, true));
   const ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
   const boxes = [];
@@ -866,6 +865,7 @@ async function openXrs() {
   else bits.push('Supply and market cap are not shown because the node does not report the XRS supply.');
   if (t.since) bits.push('ATH is the highest price this screener has recorded (since ' + new Date(t.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ').');
   sheet.appendChild(h('div', { class: 'desc' }, bits.join(' ')));
+  sheet.appendChild(sentimentBox('xrs'));
   m.textContent = ''; m.appendChild(sheet);
 }
 function closeBtn() { return h('button', { class: 'x', type: 'button', 'aria-label': 'Close', on: { click: closeDetail } }, '×'); }
