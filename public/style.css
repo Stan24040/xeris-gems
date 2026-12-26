@@ -391,7 +391,7 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 .starb{appearance:none;background:transparent;border:0;color:#9fb0e0;font-size:22px;line-height:1;padding:4px 6px;cursor:pointer;margin-left:auto}
 .starb.on{color:#ffcf4a;text-shadow:0 0 10px rgba(255,207,74,.5)}
 .who .starb{align-self:flex-start}
-.bchip{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:800;color:#2a1a00;background:linear-gradient(180deg,#ffd45a,#ffab1f);box-shadow:0 0 12px rgba(255,190,50,.45);vertical-align:middle}
+.bchip{display:inline-block;flex:none;white-space:nowrap;line-height:1.25;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:800;color:#2a1a00;background:linear-gradient(180deg,#ffd45a,#ffab1f);box-shadow:0 0 8px rgba(255,190,50,.35);vertical-align:middle}
 .actrow{display:grid;grid-template-columns:1.4fr 1fr;gap:10px;margin:10px 0 0}
 .boostb{appearance:none;border:1.5px solid rgba(255,190,50,.7);background:linear-gradient(180deg,rgba(255,190,50,.2),rgba(255,190,50,.08));color:#ffd45a;font:inherit;font-weight:800;font-size:16px;padding:12px;border-radius:14px;cursor:pointer}
 .mcb{appearance:none;border:1.5px solid rgba(80,130,255,.5);background:rgba(20,40,120,.4);color:#dbe6ff;font:inherit;font-weight:700;font-size:14px;padding:12px;border-radius:14px;cursor:pointer}
@@ -437,3 +437,4 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 .bwl{font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#ffd45a;margin:4px 0 2px}
 .bwa{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:0 0 12px;border-radius:12px;background:rgba(0,0,0,.35);border:1px solid rgba(255,190,50,.3)}
 .bwa code{flex:1;min-width:0;word-break:break-all;font-size:13px;color:#fff}
+.sym{flex-wrap:wrap;row-gap:4px}
