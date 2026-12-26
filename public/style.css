@@ -438,3 +438,5 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 .bwa{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:0 0 12px;border-radius:12px;background:rgba(0,0,0,.35);border:1px solid rgba(255,190,50,.3)}
 .bwa code{flex:1;min-width:0;word-break:break-all;font-size:13px;color:#fff}
 .sym{flex-wrap:wrap;row-gap:4px}
+
+.chartholder{background:radial-gradient(120% 90% at 50% 0%,#0a1030,#04060f 70%);border:1.5px solid rgba(70,200,230,.24)}

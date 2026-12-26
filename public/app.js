@@ -388,7 +388,7 @@ function drawChart(holder, tip, candles, tf, opts) {
   const plotW = W - L - R, priceBottom = H - B - VB - 6;
   const key = tf + (opts.line ? 'l' : 'c') + (opts.mcap ? 'm' : 'p');
   const prev = holder._view && holder._view.key === key ? holder._view : null;
-  const view = prev || { key, want: Math.max(40, Math.min(cs.length, 80)), end: cs.length, live: true };
+  const view = prev || { key, want: Math.max(40, Math.min(cs.length, 100)), end: cs.length, live: true };
   holder._view = view;
   view.want = Math.max(10, Math.min(Math.max(cs.length, 40), view.want));
   if (view.live || view.end > cs.length) view.end = cs.length;
@@ -402,7 +402,7 @@ function drawChart(holder, tip, candles, tf, opts) {
     t.textContent = 'Candles build as prices are recorded'; svg.appendChild(t);
     tip.textContent = ''; return;
   }
-  const UP = '#2ee59d', DN = '#ff4d6a';
+  const UP = '#20e3d2', DN = '#e8279f';
   let vis = [], x0 = L, slotW = plotW / view.want, bodyW = 2, lo = 0, hi = 1, span = 1, lastC = cs[cs.length - 1];
   const CX = (i) => x0 + i * slotW + slotW / 2;
   const Y = (v) => T + (1 - (v - lo) / span) * (priceBottom - T);
@@ -428,7 +428,7 @@ function drawChart(holder, tip, candles, tf, opts) {
     lo -= span * 0.06; hi += span * 0.06; span = hi - lo;
     for (let i = 0; i < 4; i++) {
       const v = lo + span * (i / 3), y = Y(v);
-      svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: '#1d2433', 'stroke-width': '1' }));
+      svg.appendChild(svgEl('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: 'rgba(130,160,255,.11)', 'stroke-width': '0.8', 'stroke-dasharray': '1.5 3.5' }));
       const tx = svgEl('text', { x: W - R + 4, y: y + 3, fill: '#b4c2e8', 'font-size': '10', 'font-weight': '600' }); tx.textContent = fmtV(v); svg.appendChild(tx);
     }
     vis.forEach((c, i) => {
@@ -449,10 +449,20 @@ function drawChart(holder, tip, candles, tf, opts) {
     } else {
       vis.forEach((c, i) => {
         const col = c[4] >= c[1] ? UP : DN, x = CX(i);
-        svg.appendChild(svgEl('line', { x1: x, x2: x, y1: Y(c[2]), y2: Y(c[3]), stroke: col, 'stroke-width': '1' }));
+        svg.appendChild(svgEl('line', { x1: x, x2: x, y1: Y(c[2]), y2: Y(c[3]), stroke: col, 'stroke-width': '0.7', 'stroke-linecap': 'round' }));
         const yo = Y(c[1]), yc = Y(c[4]);
-        svg.appendChild(svgEl('rect', { x: x - bodyW / 2, y: Math.min(yo, yc), width: bodyW, height: Math.max(1.2, Math.abs(yc - yo)), fill: col }));
+        svg.appendChild(svgEl('rect', { x: x - bodyW / 2, y: Math.min(yo, yc), width: bodyW, height: Math.max(0.9, Math.abs(yc - yo)), fill: col }));
       });
+      // high and low marks, like a pro terminal
+      let ih = 0, il = 0;
+      vis.forEach((c, i) => { if (c[2] > vis[ih][2]) ih = i; if (c[3] < vis[il][3]) il = i; });
+      const mark = (i, val, y, hi2) => {
+        const x = CX(i), anc = x < L + 34 ? 'start' : x > W - R - 34 ? 'end' : 'middle', col2 = hi2 ? UP : DN;
+        const tx = svgEl('text', { x, y: hi2 ? y - 9 : y + 15, fill: col2, 'font-size': '9', 'font-weight': '700', 'text-anchor': anc }); tx.textContent = fmtV(val); svg.appendChild(tx);
+        const ay = hi2 ? y - 6 : y + 6, d = hi2 ? 'M' + (x - 2.4) + ' ' + ay + 'L' + (x + 2.4) + ' ' + ay + 'L' + x + ' ' + (ay + 3.4) + 'Z' : 'M' + (x - 2.4) + ' ' + ay + 'L' + (x + 2.4) + ' ' + ay + 'L' + x + ' ' + (ay - 3.4) + 'Z';
+        svg.appendChild(svgEl('path', { d, fill: col2 }));
+      };
+      if (vis.length > 3) { mark(ih, vis[ih][2], Y(vis[ih][2]), true); if (il !== ih) mark(il, vis[il][3], Y(vis[il][3]), false); }
     }
     // price tag follows the newest visible candle
     const edge = vis[vis.length - 1], ly = Y(edge[4]), lcol = edge[4] >= edge[1] ? UP : DN;
@@ -463,9 +473,10 @@ function drawChart(holder, tip, candles, tf, opts) {
       const tx = svgEl('text', { x: CX(i), y: H - 6, fill: '#b4c2e8', 'font-size': '10', 'font-weight': '600', 'text-anchor': n === 0 ? 'start' : n === 2 ? 'end' : 'middle' });
       tx.textContent = fmtTime(vis[i][0], tf); svg.appendChild(tx);
     });
+    const wm = svgEl('text', { x: L + 6, y: H - B - 5, fill: '#8fa6df', 'font-size': '7', 'font-weight': '700', opacity: '.55' }); wm.textContent = 'GEMDEX · ' + tf + ' · gems.gemdexinfo.com'; svg.appendChild(wm);
     vl = svgEl('line', { y1: T, y2: H - B, stroke: '#8791a7', 'stroke-width': '1', visibility: 'hidden' });
     svg.appendChild(vl);
-    holder.classList.toggle('moved', !view.live || view.want !== Math.max(40, Math.min(cs.length, 80)));
+    holder.classList.toggle('moved', !view.live || view.want !== Math.max(40, Math.min(cs.length, 100)));
   }
   const at = (clientX) => {
     const r = svg.getBoundingClientRect();
@@ -476,7 +487,7 @@ function drawChart(holder, tip, candles, tf, opts) {
     show(vis[i]);
   };
   const pxPerSlot = () => (svg.getBoundingClientRect().width / W) * slotW;
-  const reset = () => { view.want = Math.max(40, Math.min(cs.length, 80)); view.end = cs.length; view.live = true; render(); showLast(); };
+  const reset = () => { view.want = Math.max(40, Math.min(cs.length, 100)); view.end = cs.length; view.live = true; render(); showLast(); };
   const zoom = (f, cx) => {
     const nw = Math.max(10, Math.min(Math.max(cs.length, 40), Math.round(view.want * f)));
     if (nw === view.want) return;
