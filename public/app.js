@@ -580,8 +580,6 @@ async function openDetail(id) {
   sheet.appendChild(h('div', { class: 'who' }, avatar(t), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links), t.boost > 0 ? h('span', { class: 'bchip' }, '⚡ ' + t.boost) : null), h('div', { class: 'sub' }, t.name)), starBtn(t.id)));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
-  sheet.appendChild(boostBox(t));
-  sheet.appendChild(sentimentBox(t.id));
   sheet.appendChild(chartBox('/api/token/' + encodeURIComponent(t.id), t.candles, t.mc_candles || [], t.tf || '5m', t.since, !!(t.mc_candles && t.mc_candles.length), !!t.mc_est));
   const c = chips(t, true); if (c) sheet.appendChild(c);
   sheet.appendChild(h('div', { class: 'grid2' },
@@ -616,6 +614,8 @@ async function openDetail(id) {
     sheet.appendChild(h('div', { class: 'warnbox' }, '⚠️ Note: The trading bot is still under security review and is not yet proven safe for trading. All critical audit findings have been fixed and are awaiting review.'));
   }
   sheet.appendChild(socialForm(t));
+  sheet.appendChild(boostBox(t));
+  sheet.appendChild(sentimentBox(t.id));
   m.textContent = ''; m.appendChild(sheet);
 }
 
