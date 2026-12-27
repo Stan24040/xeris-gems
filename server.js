@@ -1516,6 +1516,28 @@ setInterval(() => { const now = Date.now(); for (const [k, a] of voteHits) { con
 const SOL_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const DS_BASE = process.env.DS_BASE || 'https://api.dexscreener.com';
 const GT_BASE = process.env.GT_BASE || 'https://api.geckoterminal.com';
+
+// GeckoTerminal's free tier allows about 30 requests a minute, so every call to it goes through one queue
+// with a gap between calls (and one retry after a 429). GT_GAP_MS=0 turns the gap off for local tests.
+const GT_GAP = Number.isFinite(Number(process.env.GT_GAP_MS)) ? Number(process.env.GT_GAP_MS) : 2100;
+let gtChain = Promise.resolve(), gtLast = 0, gtQueued = 0;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function gtGet(url, timeout) {
+  gtQueued++;
+  const run = gtChain.then(async () => {
+    const wait = gtLast + GT_GAP - Date.now(); if (wait > 0) await sleep(wait);
+    gtLast = Date.now();
+    try { return await getJson(url, timeout); }
+    catch (e) {
+      if (!/HTTP 429/.test(String(e && e.message))) throw e;
+      await sleep(GT_GAP ? 3500 : 0); gtLast = Date.now();
+      return getJson(url, timeout);
+    }
+  });
+  gtChain = run.then(() => {}, () => {});
+  gtChain.then(() => { gtQueued--; });
+  return run;
+}
 const solCache = new Map(), solCandleCache = new Map(), solHits = new Map();
 const urlOk = (u, hosts) => { try { const x = new URL(u); return x.protocol === 'https:' && hosts.some((h2) => x.hostname === h2 || x.hostname.endsWith('.' + h2)); } catch (e) { return false; } };
 const nz = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
@@ -1560,13 +1582,15 @@ const GT_TF = { '1m': ['minute', 1], '5m': ['minute', 5], '15m': ['minute', 15],
 async function solCandles(pair, tf) {
   const def = GT_TF[tf]; if (!def || !SOL_RE.test(pair)) return [];
   const ck = pair + ':' + tf, hit = solCandleCache.get(ck);
-  if (hit && Date.now() - hit.t < 30000) return hit.v;
+  if (hit && Date.now() - hit.t < 45000) return hit.v;
   let v = [];
   try {
-    const j = await getJson(GT_BASE + '/api/v2/networks/solana/pools/' + pair + '/ohlcv/' + def[0] + '?aggregate=' + def[1] + '&limit=120&currency=usd', 10000);
+    const j = await gtGet(GT_BASE + '/api/v2/networks/solana/pools/' + pair + '/ohlcv/' + def[0] + '?aggregate=' + def[1] + '&limit=120&currency=usd', 10000);
     const list = j && j.data && j.data.attributes && j.data.attributes.ohlcv_list;
     v = (Array.isArray(list) ? list : []).map((c) => [num(c[0]) * 1000, num(c[1]), num(c[2]), num(c[3]), num(c[4]), num(c[5])]).filter((c) => c[0] > 0 && c[4] > 0).sort((a, b) => a[0] - b[0]);
-  } catch (e) { if (hit) return hit.v; }
+  } catch (e) { if (hit && hit.v.length) { hit.t = Date.now() - 20000; return hit.v; } return []; }
+  if (!v.length && hit && hit.v.length) { hit.t = Date.now() - 20000; return hit.v; }
+  if (!v.length) return v;
   solCandleCache.set(ck, { t: Date.now(), v });
   if (solCandleCache.size > 400) solCandleCache.delete(solCandleCache.keys().next().value);
   return v;
@@ -1576,9 +1600,9 @@ async function solView(addr) {
   if (hit && Date.now() - hit.t < 20000) return hit.v;
   const pairs = await solFetchPairs(addr);
   const v = pairs.length ? solShape(addr, pairs) : null;
-  if (v) v.candles = await solCandles(v.pair, '15m'); 
+  if (v) { v.candles = await solCandles(v.pair, '15m'); if (!v.candles.length) { await sleep(GT_GAP ? 2500 : 0); v.candles = await solCandles(v.pair, '15m'); } }
   if (v) v.tf = '15m';
-  solCache.set(addr, { t: Date.now(), v });
+  solCache.set(addr, { t: v && v.candles.length ? Date.now() : Date.now() - 15000, v });
   if (solCache.size > 400) solCache.delete(solCache.keys().next().value);
   return v;
 }
@@ -1608,7 +1632,9 @@ async function ddPaid(addr) {
 }
 
 // ── Solana trades + holders ──────────────────────────────────────────────────
-const SOL_RPC = process.env.SOL_RPC || 'https://api.mainnet-beta.solana.com';
+const SOL_RPC_ENV = String(process.env.SOL_RPC || '').trim();
+const SOL_RPC_OK = /^https?:\/\/[^\s]+$/i.test(SOL_RPC_ENV);
+const SOL_RPC = SOL_RPC_OK ? SOL_RPC_ENV : 'https://api.mainnet-beta.solana.com';
 const solTradesCache = new Map(), solHoldCache = new Map(), solWalletCache = new Map();
 const solRec = new Map();   // mint -> { m: Map(key -> trade) } trades the screener has recorded
 const solTrack = new Map(); // mint -> last time someone looked at it
@@ -1624,10 +1650,10 @@ const SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{60,100}$/;
 async function solTrades(addr) {
   solTrack.set(addr, Date.now());
   const hit = solTradesCache.get(addr);
-  if (hit && Date.now() - hit.t < 15000) return hit.v;
+  if (hit && Date.now() - hit.t < 25000) return hit.v;
   const v = await solView(addr);
   if (!v) return null;
-  const j = await getJson(GT_BASE + '/api/v2/networks/solana/pools/' + v.pair + '/trades', 10000);
+  const j = await gtGet(GT_BASE + '/api/v2/networks/solana/pools/' + v.pair + '/trades', 10000);
   const out = [];
   for (const x of (Array.isArray(j && j.data) ? j.data : [])) {
     const a = x && x.attributes; if (!a) continue;
@@ -1654,7 +1680,12 @@ async function solRpc(method, params) {
     const j = await r.json(); if (j.error) throw new Error('rpc ' + (j.error.code || ''));
     solRpcErr = null;
     return j.result;
-  } catch (e) { solRpcErr = String(e && e.message || e).slice(0, 60); throw e; } finally { clearTimeout(timer); }
+  } catch (e) {
+    // only a short category is kept: the raw message can contain the RPC URL and its key
+    const m = String(e && e.message || e);
+    solRpcErr = /^HTTP \d{3}/.test(m) ? m.slice(0, 8) : /^rpc/.test(m) ? m.slice(0, 12) : (e && e.name === 'AbortError') ? 'timeout' : 'network error';
+    throw e;
+  } finally { clearTimeout(timer); }
 }
 const solHoldInfo = new Map(), solHoldTop = new Map(), solHoldBusy = new Map();
 async function solHolders(addr) {
@@ -1670,7 +1701,7 @@ async function solHoldersRun(addr) {
   let info = solHoldInfo.get(addr);
   if (!info || now - info.t > 600e3) {
     try {
-      const j = await getJson(GT_BASE + '/api/v2/networks/solana/tokens/' + addr + '/info', 10000);
+      const j = await gtGet(GT_BASE + '/api/v2/networks/solana/tokens/' + addr + '/info', 10000);
       const hd = j && j.data && j.data.attributes && j.data.attributes.holders;
       const ni = { t: now, count: null, dist: null };
       if (hd) {
@@ -1733,9 +1764,9 @@ async function solWallet(addr, owner) {
 setInterval(async () => {
   const now = Date.now();
   for (const [a, t] of solTrack) if (now - t > 6 * 3600e3) solTrack.delete(a);
-  const list = Array.from(solTrack.entries()).sort((x, y) => y[1] - x[1]).slice(0, 10).map((x) => x[0]);
-  for (const a of list) { try { await solTrades(a); } catch (e) { /* skip */ } }
-}, 60e3).unref();
+  const list = Array.from(solTrack.entries()).sort((x, y) => y[1] - x[1]).slice(0, 5).map((x) => x[0]);
+  for (const a of list) { if (gtQueued > 2) break; try { await solTrades(a); } catch (e) { /* skip */ } }
+}, 90e3).unref();
 const solListCache = new Map();
 function solPools(j) {
   const inc = new Map();
@@ -1769,13 +1800,13 @@ async function solList(kind) {
     if (kind === 'pump') {
       // pump.fun launches: the pump.fun pools on GeckoTerminal; if that dex id is not recognised, fall back to new Solana pairs whose token address ends in "pump"
       for (const d of PUMP_DEXES) {
-        try { out = solPools(await getJson(GT_BASE + '/api/v2/networks/solana/dexes/' + d + '/pools?include=base_token&sort=h24_volume_usd_desc&page=1', 12000)); } catch (e) { out = []; }
+        try { out = solPools(await gtGet(GT_BASE + '/api/v2/networks/solana/dexes/' + d + '/pools?include=base_token&sort=h24_volume_usd_desc&page=1', 12000)); } catch (e) { out = []; }
         if (out.length) { src = d; break; }
       }
-      if (!out.length) { out = solPools(await getJson(GT_BASE + '/api/v2/networks/solana/new_pools?include=base_token&page=1', 12000)).filter((x) => x.pump); src = 'new-pairs-filter'; }
+      if (!out.length) { out = solPools(await gtGet(GT_BASE + '/api/v2/networks/solana/new_pools?include=base_token&page=1', 12000)).filter((x) => x.pump); src = 'new-pairs-filter'; }
     } else {
       const path = kind === 'new' ? 'new_pools?include=base_token&page=1' : 'trending_pools?include=base_token&duration=6h&page=1';
-      out = solPools(await getJson(GT_BASE + '/api/v2/networks/solana/' + path, 12000));
+      out = solPools(await gtGet(GT_BASE + '/api/v2/networks/solana/' + path, 12000));
     }
     v = { kind, tokens: out, src, t: Date.now() };
   } catch (e) { if (hit) return hit.v; throw e; }
@@ -1792,7 +1823,7 @@ const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
 
   if (p === '/' || p === '/index.html') statHit(req, 'page');
-  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods, tx_types: txTypes, tx_samples: txSample, dev_links: Array.from(devLinks.values()).reduce((n, m) => n + m.size, 0), sol_rpc: process.env.SOL_RPC ? 'custom' : 'public', sol_rpc_err: solRpcErr, sol_tracked: solTrack.size });
+  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods, tx_types: txTypes, tx_samples: txSample, dev_links: Array.from(devLinks.values()).reduce((n, m) => n + m.size, 0), sol_rpc: SOL_RPC_OK ? 'custom' : SOL_RPC_ENV ? 'invalid (must start with https://)' : 'public', sol_rpc_err: solRpcErr, sol_tracked: solTrack.size });
 
   if (p.startsWith('/api/')) {
     const ip = ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?';

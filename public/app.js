@@ -1117,7 +1117,7 @@ function solBox(t) {
   wrap.appendChild(tabs); wrap.appendChild(body);
   show('trades');
   fetch('/api/sol/' + encodeURIComponent(addr) + '/holders').then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && d.count != null && tabBtn.holders) tabBtn.holders.textContent = 'Holders (' + Number(d.count).toLocaleString() + ')'; }).catch(() => {});
-  timer = setInterval(() => { if (!wrap.isConnected || openId !== 'sol:' + addr) { clearInterval(timer); return; } if (cur === 'trades' && !panel) loadTrades(); }, 20000);
+  timer = setInterval(() => { if (!wrap.isConnected || openId !== 'sol:' + addr) { clearInterval(timer); return; } if (cur === 'trades' && !panel) loadTrades(); }, 30000);
   return wrap;
 }
 async function openSol(addr) {
