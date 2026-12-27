@@ -1656,41 +1656,53 @@ async function solRpc(method, params) {
     return j.result;
   } catch (e) { solRpcErr = String(e && e.message || e).slice(0, 60); throw e; } finally { clearTimeout(timer); }
 }
+const solHoldInfo = new Map(), solHoldTop = new Map(), solHoldBusy = new Map();
 async function solHolders(addr) {
-  const hit = solHoldCache.get(addr);
-  if (hit && Date.now() - hit.t < 60000) return hit.v;
+  if (solHoldBusy.has(addr)) return solHoldBusy.get(addr);
+  const pr = solHoldersRun(addr).finally(() => { solHoldBusy.delete(addr); });
+  solHoldBusy.set(addr, pr);
+  return pr;
+}
+async function solHoldersRun(addr) {
   const v = await solView(addr);
   if (!v) return null;
-  const out = { count: null, dist: null, top: [], top_ok: false, sym: v.sym };
-  try {
-    const j = await getJson(GT_BASE + '/api/v2/networks/solana/tokens/' + addr + '/info', 10000);
-    const hd = j && j.data && j.data.attributes && j.data.attributes.holders;
-    if (hd) {
-      if (Number.isFinite(Number(hd.count))) out.count = Number(hd.count);
-      const d = hd.distribution_percentage;
-      if (d && typeof d === 'object') { const g = (k) => (Number.isFinite(Number(d[k])) ? Number(d[k]) : null); out.dist = { top10: g('top_10'), t11_20: g('11_20'), t21_30: g('21_30'), t31_40: g('31_40'), rest: g('rest') }; }
-    }
-  } catch (e) { /* summary not available */ }
-  try {
-    const [sup, big] = await Promise.all([solRpc('getTokenSupply', [addr]), solRpc('getTokenLargestAccounts', [addr])]);
-    const total = Number(sup && sup.value && sup.value.uiAmount);
-    const accs = (big && Array.isArray(big.value) ? big.value : []).slice(0, 20);
-    if (total > 0 && accs.length) {
-      const infos = await solRpc('getMultipleAccounts', [accs.map((x) => x.address), { encoding: 'jsonParsed' }]);
-      const rows = infos && Array.isArray(infos.value) ? infos.value : [];
-      accs.forEach((x, i) => {
-        const owner = rows[i] && rows[i].data && rows[i].data.parsed && rows[i].data.parsed.info && rows[i].data.parsed.info.owner;
-        const bal = Number(x.uiAmount); if (!(bal >= 0)) return;
-        out.top.push({ a: SOL_RE.test(String(owner || '')) ? owner : x.address, bal, pct: bal / total * 100, usd: v.price_usd != null ? bal * v.price_usd : null });
-      });
-      out.top_ok = out.top.length > 0;
-    }
-  } catch (e) { /* rpc not available */ }
-  solHoldCache.set(addr, { t: Date.now(), v: out });
-  if (solHoldCache.size > 300) solHoldCache.delete(solHoldCache.keys().next().value);
-  return out;
+  const now = Date.now();
+  let info = solHoldInfo.get(addr);
+  if (!info || now - info.t > 600e3) {
+    try {
+      const j = await getJson(GT_BASE + '/api/v2/networks/solana/tokens/' + addr + '/info', 10000);
+      const hd = j && j.data && j.data.attributes && j.data.attributes.holders;
+      const ni = { t: now, count: null, dist: null };
+      if (hd) {
+        if (Number.isFinite(Number(hd.count))) ni.count = Number(hd.count);
+        const d = hd.distribution_percentage;
+        if (d && typeof d === 'object') { const g = (k) => (Number.isFinite(Number(d[k])) ? Number(d[k]) : null); ni.dist = { top10: g('top_10'), t11_20: g('11_20'), t21_30: g('21_30'), t31_40: g('31_40'), rest: g('rest') }; }
+      }
+      if (ni.count != null || ni.dist) { info = ni; solHoldInfo.set(addr, info); }
+    } catch (e) { if (info) info.t = now - 540e3; /* keep the old numbers, retry in a minute */ }
+  }
+  let top = solHoldTop.get(addr);
+  if (!top || now - top.t > 180e3) {
+    try {
+      const [sup, big] = await Promise.all([solRpc('getTokenSupply', [addr]), solRpc('getTokenLargestAccounts', [addr])]);
+      const total = Number(sup && sup.value && sup.value.uiAmount);
+      const accs = (big && Array.isArray(big.value) ? big.value : []).slice(0, 20);
+      if (total > 0 && accs.length) {
+        const infos = await solRpc('getMultipleAccounts', [accs.map((x) => x.address), { encoding: 'jsonParsed' }]);
+        const rows = infos && Array.isArray(infos.value) ? infos.value : [];
+        const list = [];
+        accs.forEach((x, i) => {
+          const owner = rows[i] && rows[i].data && rows[i].data.parsed && rows[i].data.parsed.info && rows[i].data.parsed.info.owner;
+          const bal = Number(x.uiAmount); if (!(bal >= 0)) return;
+          list.push({ a: SOL_RE.test(String(owner || '')) ? owner : x.address, bal, pct: bal / total * 100, usd: v.price_usd != null ? bal * v.price_usd : null });
+        });
+        if (list.length) { top = { t: now, top: list }; solHoldTop.set(addr, top); }
+      }
+    } catch (e) { if (top) top.t = now - 120e3; /* keep the old list, retry in a minute */ }
+  }
+  for (const m of [solHoldInfo, solHoldTop]) if (m.size > 300) m.delete(m.keys().next().value);
+  return { count: info ? info.count : null, dist: info ? info.dist : null, top: top ? top.top : [], top_ok: !!(top && top.top.length), sym: v.sym };
 }
-
 async function solWallet(addr, owner) {
   const ck = addr + ':' + owner, hit = solWalletCache.get(ck);
   if (hit && Date.now() - hit.t < 20000) return hit.v;
