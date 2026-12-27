@@ -1055,7 +1055,5 @@ async function openSol(addr) {
   copy.addEventListener('click', () => { try { navigator.clipboard.writeText(t.addr); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Select manually'; } });
   sheet.appendChild(h('div', { class: 'ca' }, h('code', null, t.addr), copy));
   if (t.pump && SOL_RE.test(t.addr)) sheet.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn ghost', href: 'https://pump.fun/coin/' + t.addr, target: '_blank', rel: 'noopener noreferrer nofollow' }, 'Open on Pump.fun')));
-  if (t.ds_url) sheet.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn ghost', href: t.ds_url, target: '_blank', rel: 'noopener noreferrer nofollow' }, 'View on DexScreener')));
-  sheet.appendChild(h('div', { class: 'warnbox' }, '⚠️ Solana tokens are not reviewed by GemTools. Data comes from DexScreener and GeckoTerminal and can be delayed or wrong. Always check the contract yourself.'));
   m.textContent = ''; m.appendChild(sheet);
 }
