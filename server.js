@@ -679,7 +679,8 @@ async function holdersView(id, kind) {
     const s = st.get(x.a);
     if (s && s.bu > 0 && s.bk > 0 && px > 0) {
       const avg = s.bu / s.bk;
-      o.avg_mc = avg * (total / 1e9);
+      const cc = circAt(rec, avg, null); // same market cap basis as the rest of the screener (tokens sold on a curve)
+      o.avg_mc = avg * (cc > 0 ? cc : total) / 1e9;
       o.mult = (s.su + o.usd) / s.bu;
       if (s.sk > 0) { const realized = s.su - s.sk * avg; o.tag = realized > 0 ? 'Took profit' : realized < 0 ? 'Cutting losses' : null; }
     }
