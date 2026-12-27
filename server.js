@@ -1913,7 +1913,8 @@ const server = http.createServer((req, res) => {
       statHit(req, 'list');
       const lv = listView();
       let profiles = 0; for (const [tid, r] of tokens) if (r.m && (overrides.has(tid) || socials.has(tid))) profiles++;
-      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, vol24: lv.reduce((n, t) => n + (Number.isFinite(t.vol24) && t.vol24 > 0 ? t.vol24 : 0), 0), tokens: lv });
+      const volTok = lv.reduce((n, t) => n + (Number.isFinite(t.vol24) && t.vol24 > 0 ? t.vol24 : 0), 0), volXrs = xrsNode.pool && xrsNode.pool.vol24 > 0 ? xrsNode.pool.vol24 : 0;
+      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, vol24: volTok + volXrs, vol24_tokens: volTok, vol24_xrs: xrsNode.pool ? volXrs : null, tokens: lv });
     }
     if (p === '/api/xrs') {
       const v = xrsView(url.searchParams.get('tf'));

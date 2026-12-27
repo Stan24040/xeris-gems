@@ -373,7 +373,7 @@ function render() {
   $('#xrs').textContent = '';
   if (state.xrsUsd > 0) $('#xrs').append('XRS ', h('b', null, '$' + state.xrsUsd.toFixed(4)));
   const ms = $('#mstat'); ms.textContent = ''; ms.hidden = !(state.ready && state.vol24 > 0);
-  if (!ms.hidden) ms.append(h('span', { title: 'Estimated trading volume across all the tokens listed here, in USD' }, 'Xeris DEX volume 24h ', h('b', null, fmtUsd(state.vol24))), h('i', null, state.tokens.length + ' tokens'));
+  if (!ms.hidden) ms.append(h('span', { title: 'XRS/xUSDC pool: ' + (state.vol24_xrs == null ? 'not available' : fmtUsd(state.vol24_xrs)) + ' (reported by the node). Listed tokens: ' + fmtUsd(state.vol24_tokens) + ' (estimated).' }, 'Xeris volume 24h ', h('b', null, fmtUsd(state.vol24))), h('i', null, state.tokens.length + ' tokens'));
   $('#upd').textContent = state.updated ? 'Updated ' + new Date(state.updated).toLocaleTimeString() : '';
 }
 
@@ -927,7 +927,7 @@ async function refresh() {
     const r = await fetch('/api/tokens');
     if (!r.ok) throw new Error();
     const j = await r.json();
-    state = { tokens: j.tokens || [], bot: j.bot || '', boost: j.boost || { packs: [], contact: '' }, profiles: j.profiles || 0, vol24: j.vol24 || 0, xrsUsd: j.xrsUsd || 0, updated: j.updated || 0, ready: !!j.ready };
+    state = { tokens: j.tokens || [], bot: j.bot || '', boost: j.boost || { packs: [], contact: '' }, profiles: j.profiles || 0, vol24: j.vol24 || 0, vol24_tokens: j.vol24_tokens || 0, vol24_xrs: j.vol24_xrs, xrsUsd: j.xrsUsd || 0, updated: j.updated || 0, ready: !!j.ready };
     if (j.site) { $('#site').textContent = j.site; document.title = j.site; }
     render();
   } catch (e) { /* keep showing the last data */ }
