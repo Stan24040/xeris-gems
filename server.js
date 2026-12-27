@@ -182,6 +182,14 @@ async function updateXrsNode() {
   } catch (e) { /* keep the last values */ }
 }
 
+// The node reports the XRS pool's volume_24h in an odd unit. Checked against the official Xeris DEX
+// page: node value x 100000 = XRS traded, so USD volume = value x 100000 x XRS price.
+// If the node ever starts returning a plain USD figure (a big number), it is used as is.
+function xrsPoolVol() {
+  const p = xrsNode.pool; if (!p || !(p.vol24 >= 0)) return null;
+  if (p.vol24 < 1000 && xrsUsd > 0) return p.vol24 * 1e5 * xrsUsd;
+  return p.vol24;
+}
 function xrsSeries() {
   const pts = xrsRec.pts, firstPt = pts.length ? pts[0][0] : Infinity;
   const src = [];
@@ -212,7 +220,7 @@ function xrsView(tfKey) {
     price_usd: xrsUsd, chg1h: chg(3600e3), chg6h: chg(6 * 3600e3), chg24h: chg(86400e3),
     tf, candles: xc, mc_candles: mcSupply ? xc.map((c) => [c[0], c[1] * mcSupply, c[2] * mcSupply, c[3] * mcSupply, c[4] * mcSupply, c[5]]) : [], since: ser[0][0],
     liq: xrsNode.pool && xrsNode.pool.tvl > 0 ? xrsNode.pool.tvl : (xrsRec.pool ? xrsRec.pool.usdc * 2 : null),
-    vol24: xrsNode.pool ? xrsNode.pool.vol24 : vol, vol_src: xrsNode.pool ? 'node' : 'est',
+    vol24: xrsPoolVol() != null ? xrsPoolVol() : vol, vol_src: xrsPoolVol() != null ? 'node' : 'est',
     mining: xrsNode.mining, links: xrsLinks(), banner: (overrides.get('xrs') || {}).banner || null,
     pool: XRS_POOL, net: xrsNet.v,
     supply: sup ? { total: sup.total, circ: sup.circ || null, src: sup.src } : null,
@@ -1914,8 +1922,8 @@ const server = http.createServer((req, res) => {
       statHit(req, 'list');
       const lv = listView();
       let profiles = 0; for (const [tid, r] of tokens) if (r.m && (overrides.has(tid) || socials.has(tid))) profiles++;
-      const volTok = lv.reduce((n, t) => n + (Number.isFinite(t.vol24) && t.vol24 > 0 ? t.vol24 : 0), 0), volXrs = xrsNode.pool && xrsNode.pool.vol24 > 0 ? xrsNode.pool.vol24 : 0;
-      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, vol24: volTok + volXrs, vol24_tokens: volTok, vol24_xrs: xrsNode.pool ? volXrs : null, tokens: lv });
+      const volTok = lv.reduce((n, t) => n + (Number.isFinite(t.vol24) && t.vol24 > 0 ? t.vol24 : 0), 0), volXrs = xrsPoolVol() > 0 ? xrsPoolVol() : 0;
+      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, vol24: volTok + volXrs, vol24_tokens: volTok, vol24_xrs: xrsPoolVol() != null ? volXrs : null, tokens: lv });
     }
     if (p === '/api/xrs') {
       const v = xrsView(url.searchParams.get('tf'));
