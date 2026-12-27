@@ -1609,9 +1609,20 @@ async function ddPaid(addr) {
 
 // ── Solana trades + holders ──────────────────────────────────────────────────
 const SOL_RPC = process.env.SOL_RPC || 'https://api.mainnet-beta.solana.com';
-const solTradesCache = new Map(), solHoldCache = new Map();
+const solTradesCache = new Map(), solHoldCache = new Map(), solWalletCache = new Map();
+const solRec = new Map();   // mint -> { m: Map(key -> trade) } trades the screener has recorded
+const solTrack = new Map(); // mint -> last time someone looked at it
+let solRpcErr = null;
+function solRecord(addr, list) {
+  const rec = solRec.get(addr) || { m: new Map() };
+  for (const x of list) { const k = x.s ? x.s + ':' + x.side : x.w + ':' + x.t + ':' + x.usd; if (!rec.m.has(k)) rec.m.set(k, x); }
+  if (rec.m.size > 3000) { const keep = Array.from(rec.m.entries()).sort((a, b) => b[1].t - a[1].t).slice(0, 2500); rec.m = new Map(keep); }
+  solRec.delete(addr); solRec.set(addr, rec);
+  if (solRec.size > 60) solRec.delete(solRec.keys().next().value);
+}
 const SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{60,100}$/;
 async function solTrades(addr) {
+  solTrack.set(addr, Date.now());
   const hit = solTradesCache.get(addr);
   if (hit && Date.now() - hit.t < 15000) return hit.v;
   const v = await solView(addr);
@@ -1628,8 +1639,9 @@ async function solTrades(addr) {
     const w = SOL_RE.test(String(a.tx_from_address || '')) ? a.tx_from_address : '';
     out.push({ t, side, usd, tok: Number.isFinite(tok) ? tok : null, w, s: SIG_RE.test(String(a.tx_hash || '')) ? a.tx_hash : '' });
   }
-  out.sort((p1, p2) => p2.t - p1.t);
-  const val = { trades: out.slice(0, 100), sym: v.sym };
+  solRecord(addr, out);
+  const all = Array.from((solRec.get(addr) || { m: new Map() }).m.values()).sort((p1, p2) => p2.t - p1.t);
+  const val = { trades: all.slice(0, 100), sym: v.sym, since: all.length ? all[all.length - 1].t : null };
   solTradesCache.set(addr, { t: Date.now(), v: val });
   if (solTradesCache.size > 300) solTradesCache.delete(solTradesCache.keys().next().value);
   return val;
@@ -1639,9 +1651,10 @@ async function solRpc(method, params) {
   try {
     const r = await fetch(SOL_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: ac.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const j = await r.json(); if (j.error) throw new Error('rpc');
+    const j = await r.json(); if (j.error) throw new Error('rpc ' + (j.error.code || ''));
+    solRpcErr = null;
     return j.result;
-  } finally { clearTimeout(timer); }
+  } catch (e) { solRpcErr = String(e && e.message || e).slice(0, 60); throw e; } finally { clearTimeout(timer); }
 }
 async function solHolders(addr) {
   const hit = solHoldCache.get(addr);
@@ -1677,6 +1690,40 @@ async function solHolders(addr) {
   if (solHoldCache.size > 300) solHoldCache.delete(solHoldCache.keys().next().value);
   return out;
 }
+
+async function solWallet(addr, owner) {
+  const ck = addr + ':' + owner, hit = solWalletCache.get(ck);
+  if (hit && Date.now() - hit.t < 20000) return hit.v;
+  const v = await solView(addr);
+  if (!v) return null;
+  const b = { usd: 0, tok: 0, n: 0 }, sl = { usd: 0, tok: 0, n: 0 };
+  let since = null;
+  const rec = solRec.get(addr);
+  if (rec) for (const x of rec.m.values()) {
+    if (since == null || x.t < since) since = x.t;
+    if (x.w !== owner) continue;
+    const o = x.side === 'buy' ? b : sl;
+    o.usd += x.usd; o.tok += x.tok || 0; o.n++;
+  }
+  let bal = null;
+  try {
+    const r = await solRpc('getTokenAccountsByOwner', [owner, { mint: addr }, { encoding: 'jsonParsed' }]);
+    bal = 0;
+    for (const a of (r && Array.isArray(r.value) ? r.value : [])) { const n = Number(a && a.account && a.account.data && a.account.data.parsed && a.account.data.parsed.info && a.account.data.parsed.info.tokenAmount && a.account.data.parsed.info.tokenAmount.uiAmount); if (n > 0) bal += n; }
+  } catch (e) { bal = null; }
+  const balUsd = bal != null && v.price_usd != null ? bal * v.price_usd : null;
+  const pnl = b.n > 0 && balUsd != null ? sl.usd + balUsd - b.usd : null;
+  const val = { bought: b, sold: sl, balance: bal, balance_usd: balUsd, pnl, since };
+  solWalletCache.set(ck, { t: Date.now(), v: val });
+  if (solWalletCache.size > 800) solWalletCache.delete(solWalletCache.keys().next().value);
+  return val;
+}
+setInterval(async () => {
+  const now = Date.now();
+  for (const [a, t] of solTrack) if (now - t > 6 * 3600e3) solTrack.delete(a);
+  const list = Array.from(solTrack.entries()).sort((x, y) => y[1] - x[1]).slice(0, 10).map((x) => x[0]);
+  for (const a of list) { try { await solTrades(a); } catch (e) { /* skip */ } }
+}, 60e3).unref();
 const solListCache = new Map();
 function solPools(j) {
   const inc = new Map();
@@ -1733,7 +1780,7 @@ const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
 
   if (p === '/' || p === '/index.html') statHit(req, 'page');
-  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods, tx_types: txTypes, tx_samples: txSample, dev_links: Array.from(devLinks.values()).reduce((n, m) => n + m.size, 0) });
+  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods, tx_types: txTypes, tx_samples: txSample, dev_links: Array.from(devLinks.values()).reduce((n, m) => n + m.size, 0), sol_rpc: process.env.SOL_RPC ? 'custom' : 'public', sol_rpc_err: solRpcErr, sol_tracked: solTrack.size });
 
   if (p.startsWith('/api/')) {
     const ip = ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?';
@@ -1777,6 +1824,12 @@ const server = http.createServer((req, res) => {
       if (recent(solHits, ip, 60e3).length >= 30) return sendJson(res, 429, { error: 'Too many look-ups. Try again in a minute.' }, true);
       solHits.get(ip).push(Date.now());
       if (parts[1] === 'trades') { solTrades(addr).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }, true))).catch(() => sendJson(res, 502, { error: 'Trades are not available right now' }, true)); return; }
+      if (parts[1] === 'wallet') {
+        const owner = decodeURIComponent(parts[2] || '');
+        if (!SOL_RE.test(owner)) return sendJson(res, 400, { error: 'That is not a Solana wallet' }, true);
+        solWallet(addr, owner).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }, true))).catch(() => sendJson(res, 502, { error: 'Wallet details are not available right now' }, true));
+        return;
+      }
       if (parts[1] === 'holders') { solHolders(addr).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }, true))).catch(() => sendJson(res, 502, { error: 'Holders are not available right now' }, true)); return; }
       if (parts[1] === 'chart') {
         const tf = url.searchParams.get('tf') || '15m';

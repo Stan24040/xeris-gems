@@ -11,6 +11,7 @@ http.createServer((req, res) => {
   if (req.method === 'POST') { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { const q = JSON.parse(b || '{}'); const ok = (r) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: r })); };
     if (q.method === 'getTokenSupply') return ok({ value: { uiAmount: 1000000000 } });
     if (q.method === 'getTokenLargestAccounts') return ok({ value: Array.from({ length: 12 }, (_, i) => ({ address: 'TokAcc' + i + 'x'.repeat(30), uiAmount: 90000000 / (i + 1) })) });
+    if (q.method === 'getTokenAccountsByOwner') return ok({ value: [{ account: { data: { parsed: { info: { tokenAmount: { uiAmount: 2500000 } } } } } }] });
     if (q.method === 'getMultipleAccounts') return ok({ value: q.params[0].map((_, i) => ({ data: { parsed: { info: { owner: W(i + 1) } } } })) });
     ok(null); }); return; }
   const u = new URL(req.url, 'http://x'), p = u.pathname; const send = (o, c) => { res.writeHead(c || 200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };

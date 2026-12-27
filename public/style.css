@@ -477,3 +477,4 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 
 .tag.dd{background:rgba(59,111,255,.16);border-color:rgba(90,140,255,.55);color:#8fb1ff;text-decoration:none}
 a.ha{text-decoration:none;color:inherit}a.ha:hover{text-decoration:underline}
+a.rb{text-decoration:none}
