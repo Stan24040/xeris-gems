@@ -177,6 +177,7 @@ async function updateXrsNode() {
   try {
     const j = await getJson(RPC + '/v2/pools?limit=50', 8000);
     const p = ((j && j.pools) || []).find((x) => x && x.pool_id === XRS_POOL);
+    if (p) { const raw = {}; for (const k of Object.keys(p).slice(0, 40)) { const v = p[k]; raw[k] = (typeof v === 'number' || typeof v === 'boolean' || v == null) ? v : String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 120); } xrsNode.poolRaw = raw; }
     if (p && Number.isFinite(Number(p.volume_24h))) xrsNode.pool = { vol24: Number(p.volume_24h), tvl: Number(p.total_value_locked) };
   } catch (e) { /* keep the last values */ }
 }
@@ -1904,7 +1905,7 @@ const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
 
   if (p === '/' || p === '/index.html') statHit(req, 'page');
-  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods, tx_types: txTypes, tx_samples: txSample, dev_links: Array.from(devLinks.values()).reduce((n, m) => n + m.size, 0), sol_rpc: SOL_RPC_OK ? 'custom' : SOL_RPC_ENV ? 'invalid (must start with https://)' : 'public', sol_rpc_err: solRpcErr, sol_tracked: solTrack.size });
+  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods, tx_types: txTypes, tx_samples: txSample, dev_links: Array.from(devLinks.values()).reduce((n, m) => n + m.size, 0), sol_rpc: SOL_RPC_OK ? 'custom' : SOL_RPC_ENV ? 'invalid (must start with https://)' : 'public', sol_rpc_err: solRpcErr, sol_tracked: solTrack.size, xrs_pool: xrsNode.poolRaw || null });
 
   if (p.startsWith('/api/')) {
     const ip = ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?';
