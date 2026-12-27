@@ -15,6 +15,9 @@ const HINTS = {
 };
 let state = { tokens: [], bot: '', boost: { packs: [], contact: '' }, profiles: 0, xrsUsd: 0, updated: 0, ready: false };
 let tab = 'trending';
+let chain = (() => { try { return localStorage.getItem('gem_chain') === 'sol' ? 'sol' : 'xeris'; } catch (e) { return 'xeris'; } })();
+let solTab = 'trending', solData = { trending: null, new: null, pump: null }, solBusy = false, solErr = '';
+const SOL_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 let query = '';
 let openId = null;
 let moverSide = 'gain', moverWin = 'chg24h';
@@ -54,7 +57,7 @@ function fmtUsd(n) {
   if (n >= 1e3) return '$' + (n / 1e3).toFixed(1) + 'K';
   return '$' + n.toFixed(2);
 }
-function fmtPct(p) { return p == null ? '—' : (p >= 0 ? '+' : '') + (Math.abs(p) >= 1000 ? Math.round(p).toLocaleString() : p.toFixed(1)) + '%'; }
+function fmtPct(p) { return p == null ? '—' : (p >= 0 ? '+' : '') + (Math.abs(p) >= 100 ? Math.round(p).toLocaleString() : p.toFixed(1)) + '%'; }
 function pctClass(p) { return p == null ? 'flat' : p > 0.05 ? 'up' : p < -0.05 ? 'down' : 'flat'; }
 function fmtAge(hrs) {
   if (hrs == null) return '';
@@ -339,6 +342,9 @@ function sorted() {
 }
 
 function render() {
+  renderChains();
+  if (chain === 'sol') { solRender(); return; }
+  $('#q').placeholder = 'Search name, symbol or contract address';
   const tabs = $('#tabs');
   tabs.textContent = '';
   TABS.forEach(([k, label]) => {
@@ -933,7 +939,123 @@ document.addEventListener('DOMContentLoaded', () => {
   render();
   refresh();
   setInterval(refresh, 30000);
-  const fromHash = () => { if (location.hash === '#xrs') { if (openId !== 'xrs') openXrs(); return; } const m = /^#(?:lp_)?([a-z0-9][a-z0-9_-]{2,80})$/i.exec(location.hash); if (m && m[1].toLowerCase() !== openId) openDetail(m[1].toLowerCase()); };
+  setInterval(() => { if (chain === 'sol' && !openId) solLoad(); }, 60000);
+  const fromHash = () => { const ms = /^#sol:([1-9A-HJ-NP-Za-km-z]{32,44})$/.exec(location.hash); if (ms) { if (chain !== 'sol') setChain('sol'); if (openId !== 'sol:' + ms[1]) openSol(ms[1]); return; } if (location.hash === '#xrs') { if (openId !== 'xrs') openXrs(); return; } const m = /^#(?:lp_)?([a-z0-9][a-z0-9_-]{2,80})$/i.exec(location.hash); if (m && m[1].toLowerCase() !== openId) openDetail(m[1].toLowerCase()); };
   fromHash();
   window.addEventListener('hashchange', fromHash);
 });
+
+// ── Solana: chain switch, lists and look-up by address ──────────────────────
+function setChain(c) {
+  chain = c; query = ''; $('#q').value = '';
+  try { localStorage.setItem('gem_chain', c); } catch (e) { /* ignore */ }
+  render();
+}
+function renderChains() {
+  const box = $('#chains'); box.textContent = '';
+  [['xeris', 'Xeris', '/logo.png'], ['sol', 'Solana', null]].forEach(([k, label, img]) => {
+    const b = h('button', { type: 'button', class: 'chn' + (chain === k ? ' on' : '') }, k === 'xeris' ? h('img', { src: img, alt: '', width: '18', height: '18' }) : h('i', { class: 'sold' }), label);
+    b.addEventListener('click', () => { if (chain !== k) setChain(k); });
+    box.appendChild(b);
+  });
+}
+async function solLoad(force) {
+  const kind = solTab;
+  if (solBusy) return;
+  if (solData[kind] && !force && Date.now() - solData[kind].t < 55000) return;
+  solBusy = true; solErr = '';
+  try {
+    const r = await fetch('/api/sol-list?kind=' + kind);
+    if (!r.ok) throw new Error();
+    solData[kind] = await r.json();
+  } catch (e) { solErr = 'Solana data is not available right now. Try again in a minute.'; }
+  solBusy = false;
+  if (chain === 'sol' && !openId) solRender();
+}
+function solRender() {
+  const tabs = $('#tabs'); tabs.textContent = '';
+  [['trending', 'Trending'], ['pump', 'Pump.fun'], ['new', 'New pairs']].forEach(([k, label]) => {
+    tabs.appendChild(h('button', { class: 'tab' + (k === solTab && !query ? ' on' : ''), type: 'button', on: { click: () => { solTab = k; query = ''; $('#q').value = ''; solRender(); solLoad(); } } }, label));
+  });
+  $('#q').placeholder = 'Search symbol or paste a Solana token address';
+  const q = query.trim();
+  $('#hint').textContent = q ? 'Search results' : solTab === 'new' ? 'Newest Solana pairs. These are brand new and risky.' : solTab === 'pump' ? 'Tokens launched on Pump.fun, by 24h volume. Very risky.' : 'Trending Solana pairs, last 6 hours.';
+  $('#profs').hidden = true;
+  const list = $('#list'); list.textContent = '';
+  if (SOL_RE.test(q)) {
+    const go = h('button', { class: 'btn', type: 'button' }, 'Look up this Solana token');
+    go.addEventListener('click', () => openSol(q));
+    list.appendChild(h('div', { class: 'solgo' }, h('code', null, q.slice(0, 6) + '…' + q.slice(-6)), go));
+  }
+  const d = solData[solTab];
+  if (!d) { list.appendChild(h('div', { class: 'empty' }, solErr || 'Loading Solana tokens…')); solLoad(); }
+  else {
+    let items = d.tokens;
+    if (q && !SOL_RE.test(q)) { const ql = q.toLowerCase(); items = items.filter((t) => (t.sym + ' ' + t.name).toLowerCase().indexOf(ql) >= 0); }
+    if (!items.length && !SOL_RE.test(q)) list.appendChild(h('div', { class: 'empty' }, q ? 'No match in this list. Paste the token address to look it up.' : 'Nothing here yet.'));
+    items.forEach((t) => list.appendChild(solRow(t)));
+    if (solErr) list.appendChild(h('div', { class: 'note' }, solErr));
+  }
+  $('#xrs').textContent = '';
+  if (state.xrsUsd > 0) $('#xrs').append('XRS ', h('b', null, '$' + state.xrsUsd.toFixed(4)));
+  $('#upd').textContent = d ? 'Updated ' + new Date(d.t).toLocaleTimeString() + ' · data: GeckoTerminal' + (d.src === 'new-pairs-filter' ? ' · Pump.fun list is filtered from new pairs' : '') : '';
+}
+function solRow(t) {
+  const el = h('div', { class: 'row', role: 'button', tabindex: '0' });
+  el.appendChild(h('div', { class: 'head' },
+    h('div', { class: 'who' }, avatar({ sym: t.sym, img: t.img }), h('div', { class: 'nm' }, h('div', { class: 'sym' }, t.sym, h('span', { class: 'tag' }, 'SOL'), t.pump ? h('span', { class: 'tag pf' }, 'PUMP') : null), h('div', { class: 'sub' }, t.name))),
+    h('div', { class: 'hr' }, h('div', { class: 'age' }, t.created ? fmtAge(Math.max(0, Date.now() - t.created) / 3600e3) : ''))));
+  el.appendChild(h('div', { class: 'stats' },
+    cell(fmtPrice(t.price_usd), 'PRICE'), cell(fmtUsd(t.mcap), 'MCAP'), cell(fmtUsd(t.vol24), 'VOL 24H'),
+    cell(fmtPct(t.chg6h), t.chg6h == null ? 'CHG' : '6H', pctClass(t.chg6h))));
+  const open = () => openSol(t.addr);
+  el.addEventListener('click', open);
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+  return el;
+}
+async function openSol(addr) {
+  openId = 'sol:' + addr; setHash('sol:' + addr);
+  const m = $('#modal');
+  m.hidden = false; m.textContent = '';
+  m.appendChild(h('div', { class: 'sheet' }, h('div', { class: 'empty' }, 'Loading…')));
+  let t;
+  try {
+    const r = await fetch('/api/sol/' + encodeURIComponent(addr));
+    if (r.status === 404) throw new Error('No Solana trading pair was found for that address.');
+    if (!r.ok) throw new Error('Solana data is not available right now. Try again in a minute.');
+    t = await r.json();
+  } catch (e) { if (openId === 'sol:' + addr) { m.textContent = ''; m.appendChild(h('div', { class: 'sheet' }, closeBtn(), h('div', { class: 'empty' }, e.message || 'Could not load this token.'))); } return; }
+  if (openId !== 'sol:' + addr) return;
+  const sheet = h('div', { class: 'sheet' });
+  sheet.appendChild(closeBtn());
+  if (t.banner) sheet.appendChild(bannerEl(t.banner));
+  sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: t.sym, img: t.img }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links), h('span', { class: 'tag' }, 'SOL'), t.pump ? h('span', { class: 'tag pf' }, 'PUMP') : null), h('div', { class: 'sub' }, t.name))));
+  sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
+  const c24 = t.wins['24h'].chg;
+  sheet.appendChild(h('div', { class: pctClass(c24) }, c24 == null ? '24h change not available' : '24h ' + fmtPct(c24)));
+  sheet.appendChild(chartBox('/api/sol/' + encodeURIComponent(addr) + '/chart', t.candles || [], [], t.tf || '15m', null, false, false, true));
+  sheet.appendChild(h('div', { class: 'grid2' },
+    box('MARKET CAP', t.mcap ? fmtUsd(t.mcap) : t.fdv ? fmtUsd(t.fdv) + ' (FDV)' : '—'),
+    box('LIQUIDITY', t.liq == null ? '—' : fmtUsd(t.liq)),
+    box('VOLUME 24H', t.wins['24h'].vol == null ? '—' : fmtUsd(t.wins['24h'].vol)),
+    box('PAIR AGE', t.created ? fmtAge(Math.max(0, Date.now() - t.created) / 3600e3) : '—'),
+    box('DEX', (t.dex || '—') + (t.quote ? ' · ' + t.sym + '/' + t.quote : '')),
+    box('PAIRS FOUND', String(t.pairs))));
+  const act = h('div', { class: 'solact' });
+  act.appendChild(h('div', { class: 'ititle' }, 'ACTIVITY'));
+  [['5m', '5M'], ['1h', '1H'], ['6h', '6H'], ['24h', '24H']].forEach(([k, lab]) => {
+    const w = t.wins[k], tot = w.buys + w.sells, gb = tot > 0 ? w.buys / tot : 0.5;
+    const g = h('i', { class: 'g' }), r = h('i', { class: 'r' });
+    g.style.flexGrow = String(Math.max(gb, 0.03)); r.style.flexGrow = String(Math.max(1 - gb, 0.03));
+    act.appendChild(h('div', { class: 'swr' }, h('b', null, lab), h('span', { class: pctClass(w.chg) }, w.chg == null ? '—' : fmtPct(w.chg)), h('span', null, tot + ' txns'), h('span', null, w.vol == null ? '—' : fmtUsd(w.vol)), h('div', { class: 'abar' }, g, r)));
+  });
+  act.appendChild(h('div', { class: 'note' }, 'Green is buys, red is sells (transaction counts).'));
+  sheet.appendChild(act);
+  const copy = h('button', { class: 'btn ghost', type: 'button' }, 'Copy');
+  copy.addEventListener('click', () => { try { navigator.clipboard.writeText(t.addr); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Select manually'; } });
+  sheet.appendChild(h('div', { class: 'ca' }, h('code', null, t.addr), copy));
+  if (t.pump && SOL_RE.test(t.addr)) sheet.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn ghost', href: 'https://pump.fun/coin/' + t.addr, target: '_blank', rel: 'noopener noreferrer nofollow' }, 'Open on Pump.fun')));
+  if (t.ds_url) sheet.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn ghost', href: t.ds_url, target: '_blank', rel: 'noopener noreferrer nofollow' }, 'View on DexScreener')));
+  sheet.appendChild(h('div', { class: 'warnbox' }, '⚠️ Solana tokens are not reviewed by GemTools. Data comes from DexScreener and GeckoTerminal and can be delayed or wrong. Always check the contract yourself.'));
+  m.textContent = ''; m.appendChild(sheet);
+}
