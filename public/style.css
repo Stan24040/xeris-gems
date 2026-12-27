@@ -478,3 +478,5 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 .tag.dd{background:rgba(59,111,255,.16);border-color:rgba(90,140,255,.55);color:#8fb1ff;text-decoration:none}
 a.ha{text-decoration:none;color:inherit}a.ha:hover{text-decoration:underline}
 a.rb{text-decoration:none}
+
+.mstat{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:10px 16px 0;padding:8px 14px;border-radius:14px;background:rgba(10,22,78,.55);border:1.5px solid rgba(80,130,255,.3);font-size:13px;color:var(--mut)}.mstat b{color:#fff;font-weight:800;margin-left:4px}.mstat i{font-style:normal;font-size:12px}.mstat[hidden]{display:none}

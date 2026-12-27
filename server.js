@@ -1830,8 +1830,9 @@ const server = http.createServer((req, res) => {
     if (limited(ip)) return sendJson(res, 429, { error: 'rate limited' });
     if (p === '/api/tokens') {
       statHit(req, 'list');
+      const lv = listView();
       let profiles = 0; for (const [tid, r] of tokens) if (r.m && (overrides.has(tid) || socials.has(tid))) profiles++;
-      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, tokens: listView() });
+      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, vol24: lv.reduce((n, t) => n + (Number.isFinite(t.vol24) && t.vol24 > 0 ? t.vol24 : 0), 0), tokens: lv });
     }
     if (p === '/api/xrs') {
       const v = xrsView(url.searchParams.get('tf'));

@@ -13,7 +13,7 @@ const HINTS = {
   movers: 'Biggest price moves, from prices this screener has recorded.',
   multi: 'Watch up to 4 charts at once.',
 };
-let state = { tokens: [], bot: '', boost: { packs: [], contact: '' }, profiles: 0, xrsUsd: 0, updated: 0, ready: false };
+let state = { tokens: [], bot: '', boost: { packs: [], contact: '' }, profiles: 0, vol24: 0, xrsUsd: 0, updated: 0, ready: false };
 let tab = 'trending';
 let chain = (() => { try { return localStorage.getItem('gem_chain') === 'sol' ? 'sol' : 'xeris'; } catch (e) { return 'xeris'; } })();
 let solTab = 'trending', solData = { trending: null, new: null, pump: null }, solBusy = false, solErr = '';
@@ -372,6 +372,8 @@ function render() {
   if (state.profiles) pf.append(h('span', { class: 'pdot' }, '✓'), h('b', null, String(state.profiles)), state.profiles === 1 ? ' token profile updated' : ' token profiles updated');
   $('#xrs').textContent = '';
   if (state.xrsUsd > 0) $('#xrs').append('XRS ', h('b', null, '$' + state.xrsUsd.toFixed(4)));
+  const ms = $('#mstat'); ms.textContent = ''; ms.hidden = !(state.ready && state.vol24 > 0);
+  if (!ms.hidden) ms.append(h('span', { title: 'Estimated trading volume across all the tokens listed here, in USD' }, 'Xeris DEX volume 24h ', h('b', null, fmtUsd(state.vol24))), h('i', null, state.tokens.length + ' tokens'));
   $('#upd').textContent = state.updated ? 'Updated ' + new Date(state.updated).toLocaleTimeString() : '';
 }
 
@@ -925,7 +927,7 @@ async function refresh() {
     const r = await fetch('/api/tokens');
     if (!r.ok) throw new Error();
     const j = await r.json();
-    state = { tokens: j.tokens || [], bot: j.bot || '', boost: j.boost || { packs: [], contact: '' }, profiles: j.profiles || 0, xrsUsd: j.xrsUsd || 0, updated: j.updated || 0, ready: !!j.ready };
+    state = { tokens: j.tokens || [], bot: j.bot || '', boost: j.boost || { packs: [], contact: '' }, profiles: j.profiles || 0, vol24: j.vol24 || 0, xrsUsd: j.xrsUsd || 0, updated: j.updated || 0, ready: !!j.ready };
     if (j.site) { $('#site').textContent = j.site; document.title = j.site; }
     render();
   } catch (e) { /* keep showing the last data */ }
@@ -998,6 +1000,7 @@ function solRender() {
   }
   $('#xrs').textContent = '';
   if (state.xrsUsd > 0) $('#xrs').append('XRS ', h('b', null, '$' + state.xrsUsd.toFixed(4)));
+  $('#mstat').hidden = true;
   $('#upd').textContent = d ? 'Updated ' + new Date(d.t).toLocaleTimeString() + ' · data: GeckoTerminal' + (d.src === 'new-pairs-filter' ? ' · Pump.fun list is filtered from new pairs' : '') : '';
 }
 function ddBadge(d) {
