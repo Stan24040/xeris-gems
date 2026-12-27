@@ -1131,6 +1131,11 @@ function solBox(t) {
       }
       if (d.burned_pct != null) rows.push(row('Supply burned', d.burned_pct <= 0 ? 'None' : (d.burned_pct < 0.01 ? '<0.01' : d.burned_pct.toFixed(2)) + '%'));
       if (d.supply != null) rows.push(row('Supply', fmtCompact(d.supply)));
+      const DEXN = { pumpswap: 'PumpSwap', pumpfun: 'Pump.fun', raydium: 'Raydium', meteora: 'Meteora', orca: 'Orca', whirlpool: 'Orca', fluxbeam: 'FluxBeam', moonshot: 'Moonshot', launchlab: 'LaunchLab', heaven: 'Heaven', bonk: 'LetsBonk.fun' };
+      const dx = String(t.dex || '').toLowerCase();
+      if (dx) rows.push(row('Exchange', DEXN[dx] || dx.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())));
+      const lp = /pump$/.test(addr) || dx === 'pumpfun' ? 'Pump.fun' : /bonk$/.test(addr) ? 'LetsBonk.fun' : '';
+      if (lp) rows.push(row('Launchpad', lp));
       if (d.dev) {
         const dr = row('Dev wallet', short(d.dev), 'devrow');
         dr.firstChild.textContent = 'Dev wallet · tap';
