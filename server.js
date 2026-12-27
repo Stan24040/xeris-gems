@@ -1761,6 +1761,87 @@ async function solWallet(addr, owner) {
   if (solWalletCache.size > 800) solWalletCache.delete(solWalletCache.keys().next().value);
   return val;
 }
+// ── Solana token + dev info (Pump.fun creator read from the bonding-curve account) ──
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function b58dec(str) {
+  let n = 0n; for (const c of str) { const i = B58.indexOf(c); if (i < 0) return null; n = n * 58n + BigInt(i); }
+  const out = []; while (n > 0n) { out.push(Number(n & 255n)); n >>= 8n; }
+  let z = 0; while (z < str.length && str[z] === '1') z++;
+  return Buffer.from([...new Array(z).fill(0), ...out.reverse()]);
+}
+function b58enc(buf) {
+  let n = 0n; for (const b of buf) n = n * 256n + BigInt(b);
+  let s = ''; while (n > 0n) { s = B58[Number(n % 58n)] + s; n /= 58n; }
+  let z = 0; while (z < buf.length && buf[z] === 0) z++;
+  return '1'.repeat(z) + s;
+}
+const ED_P = (1n << 255n) - 19n;
+function edPow(b, e) { let r = 1n; b %= ED_P; while (e > 0n) { if (e & 1n) r = r * b % ED_P; b = b * b % ED_P; e >>= 1n; } return r; }
+const ED_D = (ED_P - 121665n) * edPow(121666n, ED_P - 2n) % ED_P;
+function onCurve(bytes32) {
+  const b = Buffer.from(bytes32); b[31] &= 127;
+  let y = 0n; for (let i = 31; i >= 0; i--) y = (y << 8n) | BigInt(b[i]);
+  y %= ED_P;
+  const y2 = y * y % ED_P, u = (y2 - 1n + ED_P) % ED_P, v = (ED_D * y2 + 1n) % ED_P;
+  if (v === 0n) return false;
+  const r = u * edPow(v, ED_P - 2n) % ED_P;
+  return r === 0n || edPow(r, (ED_P - 1n) / 2n) === 1n;
+}
+function findPda(seeds, programB58) {
+  const prog = b58dec(programB58); if (!prog || prog.length !== 32) return null;
+  for (let bump = 255; bump >= 0; bump--) {
+    const h = crypto.createHash('sha256').update(Buffer.concat([...seeds, Buffer.from([bump]), prog, Buffer.from('ProgramDerivedAddress')])).digest();
+    if (!onCurve(h)) return b58enc(h);
+  }
+  return null;
+}
+const PUMP_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
+const solDevWho = new Map(), solDevCache = new Map();
+async function solCreator(addr) {
+  const hit = solDevWho.get(addr);
+  if (hit && Date.now() - hit.t < (hit.v ? 24 * 3600e3 : 600e3)) return hit.v;
+  let v = null;
+  const mint = b58dec(addr);
+  const curve = mint && mint.length === 32 ? findPda([Buffer.from('bonding-curve'), mint], PUMP_PROGRAM) : null;
+  if (curve) {
+    const r = await solRpc('getAccountInfo', [curve, { encoding: 'base64' }]);
+    const d = r && r.value && Array.isArray(r.value.data) ? Buffer.from(String(r.value.data[0] || ''), 'base64') : null;
+    if (d && d.length >= 81) { const c = d.subarray(49, 81); if (c.some((x) => x !== 0)) v = b58enc(c); }
+  }
+  solDevWho.set(addr, { t: Date.now(), v });
+  if (solDevWho.size > 1500) solDevWho.delete(solDevWho.keys().next().value);
+  return v;
+}
+async function solDev(addr) {
+  const hit = solDevCache.get(addr);
+  if (hit && Date.now() - hit.t < hit.ttl) return hit.v;
+  const v = await solView(addr);
+  if (!v) return null;
+  const pump = /pump$/.test(addr);
+  const out = { pump, dev: null, supply: null, burned_pct: null, dev_bal: null, dev_pct: null, dev_usd: null };
+  let ok = true;
+  try {
+    const s = await solRpc('getTokenSupply', [addr]);
+    const n = Number(s && s.value && s.value.uiAmount);
+    if (Number.isFinite(n) && n > 0) { out.supply = n; if (pump && n <= 1e9) out.burned_pct = (1e9 - n) / 1e9 * 100; }
+  } catch (e) { ok = false; }
+  if (pump) {
+    try { out.dev = await solCreator(addr); } catch (e) { ok = false; }
+    if (out.dev) {
+      try {
+        const r = await solRpc('getTokenAccountsByOwner', [out.dev, { mint: addr }, { encoding: 'jsonParsed' }]);
+        let bal = 0;
+        for (const a of (r && Array.isArray(r.value) ? r.value : [])) { const n = Number(a && a.account && a.account.data && a.account.data.parsed && a.account.data.parsed.info && a.account.data.parsed.info.tokenAmount && a.account.data.parsed.info.tokenAmount.uiAmount); if (n > 0) bal += n; }
+        out.dev_bal = bal;
+        if (out.supply) out.dev_pct = bal / out.supply * 100;
+        if (v.price_usd != null) out.dev_usd = bal * v.price_usd;
+      } catch (e) { ok = false; }
+    }
+  }
+  solDevCache.set(addr, { t: Date.now(), ttl: ok ? 30000 : 5000, v: out });
+  if (solDevCache.size > 400) solDevCache.delete(solDevCache.keys().next().value);
+  return out;
+}
 setInterval(async () => {
   const now = Date.now();
   for (const [a, t] of solTrack) if (now - t > 6 * 3600e3) solTrack.delete(a);
@@ -1874,6 +1955,7 @@ const server = http.createServer((req, res) => {
         solWallet(addr, owner).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }, true))).catch(() => sendJson(res, 502, { error: 'Wallet details are not available right now' }, true));
         return;
       }
+      if (parts[1] === 'dev') { solDev(addr).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }, true))).catch(() => sendJson(res, 502, { error: 'Token details are not available right now' }, true)); return; }
       if (parts[1] === 'holders') { solHolders(addr).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }, true))).catch(() => sendJson(res, 502, { error: 'Holders are not available right now' }, true)); return; }
       if (parts[1] === 'chart') {
         const tf = url.searchParams.get('tf') || '15m';

@@ -1114,10 +1114,39 @@ function solBox(t) {
       body.appendChild(h('div', { class: 'note' }, 'Tap a wallet to see what it bought, sold and still holds. The list can include the liquidity pool and, on Pump.fun tokens, the bonding curve. Holder counts and the concentration split come from GeckoTerminal.'));
     } catch (e) { if (cur === 'holders') { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Holders are not available right now.')); } }
   }
-  const show = (k) => { cur = k; openKey = null; panel = null; mark(); body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Loading…')); if (k === 'trades') loadTrades(); else loadHolders(); };
+  const show = (k) => { closePanel(); cur = k; openKey = null; panel = null; mark(); body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Loading…')); if (k === 'trades') loadTrades(); else loadHolders(); };
   const mk = (k, label) => { const b = h('button', { type: 'button', class: 'rb' }, label); b.addEventListener('click', () => show(k)); tabBtn[k] = b; tabs.appendChild(b); };
   mk('trades', 'Trades'); mk('holders', 'Holders');
-  wrap.appendChild(tabs); wrap.appendChild(body);
+  const devBox = h('div', { class: 'dcl' }); devBox.hidden = true;
+  const loadDev = async () => {
+    try {
+      const r = await fetch('/api/sol/' + encodeURIComponent(addr) + '/dev'); if (!r.ok) throw new Error();
+      const d = await r.json(); if (!devBox.isConnected) return;
+      const rows = [];
+      const row = (lab, val, cls) => h('div', { class: 'dcr' + (cls ? ' ' + cls : '') }, h('span', null, lab), h('span', { class: 'hp' }, val));
+      if (t.dd && t.dd.paid) { const days = t.dd.at ? Math.max(0, Math.floor((Date.now() - t.dd.at) / 86400e3)) : null; rows.push(row('DexData Paid', days == null ? 'Yes' : days < 1 ? 'Today' : days + 'd ago')); }
+      if (d.dev) {
+        const pc = d.dev_pct;
+        rows.push(row('Dev holds now', pc == null ? 'Unknown' : pc <= 0 ? 'None' : (pc < 0.01 ? '<0.01' : pc.toFixed(2)) + '%'));
+      }
+      if (d.burned_pct != null) rows.push(row('Supply burned', d.burned_pct <= 0 ? 'None' : (d.burned_pct < 0.01 ? '<0.01' : d.burned_pct.toFixed(2)) + '%'));
+      if (d.supply != null) rows.push(row('Supply', fmtCompact(d.supply)));
+      if (d.dev) {
+        const dr = row('Dev wallet', short(d.dev), 'devrow');
+        dr.firstChild.textContent = 'Dev wallet · tap';
+        tapRow(dr, d.dev, () => devBox.clientWidth);
+        rows.push(dr);
+      }
+      if (!rows.length) return;
+      devBox.textContent = '';
+      devBox.appendChild(h('div', { class: 'dct' }, 'TOKEN & DEV'));
+      rows.forEach((x) => devBox.appendChild(x));
+      if (d.dev) devBox.appendChild(h('div', { class: 'note' }, 'The dev is the wallet that created the token on Pump.fun, read from the chain. Dev wallets that sold earlier, or funded other wallets, are not tracked here.'));
+      devBox.hidden = false;
+    } catch (e) {}
+  };
+  wrap.appendChild(devBox); wrap.appendChild(tabs); wrap.appendChild(body);
+  loadDev();
   show('trades');
   fetch('/api/sol/' + encodeURIComponent(addr) + '/holders').then((r) => (r.ok ? r.json() : null)).then((d) => { if (d && d.count != null && tabBtn.holders) tabBtn.holders.textContent = 'Holders (' + Number(d.count).toLocaleString() + ')'; }).catch(() => {});
   timer = setInterval(() => { if (!wrap.isConnected || openId !== 'sol:' + addr) { clearInterval(timer); return; } if (cur === 'trades' && !panel) loadTrades(); }, 30000);
