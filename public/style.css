@@ -474,3 +474,6 @@ body::after{background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www
 .swr .abar{grid-column:1/-1}
 
 .tag.pf{background:rgba(20,241,149,.14);border-color:rgba(20,241,149,.5);color:#3df0a8}
+
+.tag.dd{background:rgba(59,111,255,.16);border-color:rgba(90,140,255,.55);color:#8fb1ff;text-decoration:none}
+a.ha{text-decoration:none;color:inherit}a.ha:hover{text-decoration:underline}

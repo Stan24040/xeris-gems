@@ -1000,6 +1000,13 @@ function solRender() {
   if (state.xrsUsd > 0) $('#xrs').append('XRS ', h('b', null, '$' + state.xrsUsd.toFixed(4)));
   $('#upd').textContent = d ? 'Updated ' + new Date(d.t).toLocaleTimeString() + ' · data: GeckoTerminal' + (d.src === 'new-pairs-filter' ? ' · Pump.fun list is filtered from new pairs' : '') : '';
 }
+function ddBadge(d) {
+  if (!d || !d.paid) return null;
+  const when = d.at ? ' since ' + new Date(d.at).toISOString().slice(0, 10) : '';
+  const a = { class: 'tag dd', title: 'DexData Paid' + when, 'aria-label': 'DexData Paid' + when };
+  if (d.url && /^https:\/\/([a-z0-9-]+\.)*dexdata\.org\//i.test(d.url)) { a.href = d.url; a.target = '_blank'; a.rel = 'noopener noreferrer nofollow'; return h('a', a, 'DD Paid'); }
+  return h('span', a, 'DD Paid');
+}
 function solRow(t) {
   const el = h('div', { class: 'row', role: 'button', tabindex: '0' });
   el.appendChild(h('div', { class: 'head' },
@@ -1012,6 +1019,73 @@ function solRow(t) {
   el.addEventListener('click', open);
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
   return el;
+}
+function solBox(t) {
+  const addr = t.addr, sym = t.sym || '';
+  const wrap = h('div', { class: 'holders' });
+  const tabs = h('div', { class: 'tabs' });
+  const body = h('div', { class: 'hbody' }, h('div', { class: 'note' }, 'Loading…'));
+  const tabBtn = {};
+  let cur = 'trades', timer = null;
+  const short = (a) => a.slice(0, 4) + '…' + a.slice(-4);
+  const SCAN = 'https://solscan.io/';
+  const mark = () => Object.keys(tabBtn).forEach((k) => { tabBtn[k].className = 'rb' + (k === cur ? ' on' : ''); });
+  const acct = (a) => h('a', { class: 'ha', href: SCAN + 'account/' + a, target: '_blank', rel: 'noopener noreferrer nofollow', title: 'Open this wallet on Solscan' }, short(a));
+  async function loadTrades() {
+    try {
+      const r = await fetch('/api/sol/' + encodeURIComponent(addr) + '/trades'); if (!r.ok) throw new Error();
+      const d = await r.json(); if (cur !== 'trades') return;
+      body.textContent = '';
+      if (!d.trades.length) { body.appendChild(h('div', { class: 'note' }, 'No recent trades were found for this token.')); return; }
+      const tbl = h('div', { class: 'ttable' });
+      tbl.appendChild(h('div', { class: 'tth' }, h('span', null, 'Time'), h('span', null, 'Type'), h('span', null, 'USD'), h('span', null, 'Amount'), h('span', { class: 'tx' }, 'Tx'), h('span', null, 'Maker')));
+      d.trades.forEach((x) => {
+        const dt = new Date(x.t), hm = dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+        const day = dt.toDateString() === new Date().toDateString() ? '' : (dt.getMonth() + 1) + '/' + dt.getDate();
+        const link = x.s ? h('a', { class: 'txl', href: SCAN + 'tx/' + x.s, target: '_blank', rel: 'noopener noreferrer nofollow', title: 'View this transaction on Solscan', 'aria-label': 'View transaction on Solscan' }, '↗') : h('span', { class: 'txl off' }, '–');
+        tbl.appendChild(h('div', { class: 'ttr' }, h('span', { class: 'tm' }, h('b', null, hm), day ? h('i', null, day) : null),
+          h('span', { class: 'side ' + (x.side === 'buy' ? 'buy' : 'sell') }, x.side === 'buy' ? 'BUY' : 'SELL'),
+          h('b', null, fmtUsd(x.usd)), h('span', null, x.tok == null ? '—' : fmtCompact(x.tok)), link, x.w ? acct(x.w) : h('span', { class: 'ha' }, '—')));
+      });
+      body.appendChild(h('div', { class: 'tscroll' }, tbl));
+      body.appendChild(h('div', { class: 'note' }, 'Latest trades on this token\u2019s main pool, as reported by GeckoTerminal. Values are estimates.'));
+    } catch (e) { if (cur === 'trades') { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Trades are not available right now.')); } }
+  }
+  async function loadHolders() {
+    try {
+      const r = await fetch('/api/sol/' + encodeURIComponent(addr) + '/holders'); if (!r.ok) throw new Error();
+      const d = await r.json();
+      if (d.count != null && tabBtn.holders) tabBtn.holders.textContent = 'Holders (' + Number(d.count).toLocaleString() + ')';
+      if (cur !== 'holders') return;
+      body.textContent = '';
+      const pf = (p) => (p < 0.1 && p > 0 ? p.toFixed(3) : p.toFixed(2)) + '%';
+      if (d.dist && d.dist.top10 != null) {
+        const box2 = h('div', { class: 'dcl' });
+        box2.appendChild(h('div', { class: 'dct' }, 'SUPPLY CONCENTRATION'));
+        box2.appendChild(h('div', { class: 'dcb' }, h('b', null, pf(d.dist.top10)), h('span', null, ' held by the top 10 wallets')));
+        const extra = [['11–20', d.dist.t11_20], ['21–30', d.dist.t21_30], ['31–40', d.dist.t31_40], ['Everyone else', d.dist.rest]].filter((x) => x[1] != null);
+        extra.forEach(([lab, v]) => box2.appendChild(h('div', { class: 'dcr' }, h('span', null, lab), h('span', { class: 'hp' }, pf(v)))));
+        body.appendChild(box2);
+      }
+      if (!d.top_ok) {
+        body.appendChild(h('div', { class: 'note' }, d.count != null || d.dist ? 'The list of top wallets is not available right now.' : 'Holder data is not available for this token right now.'));
+        return;
+      }
+      d.top.forEach((x, i) => {
+        body.appendChild(h('div', { class: 'hrow hr2' }, h('span', { class: 'hn' }, String(i + 1)),
+          h('div', { class: 'hmid' }, h('div', { class: 'hl1' }, acct(x.a)), h('div', { class: 'hl2' }, 'Holds ' + pf(x.pct) + ' · ' + fmtCompact(x.bal) + ' ' + sym)),
+          h('div', { class: 'hrt' }, h('b', null, x.usd == null ? fmtCompact(x.bal) : fmtUsd(x.usd)))));
+      });
+      body.appendChild(h('div', { class: 'note' }, 'Top wallets read from the Solana chain. The list can include the liquidity pool and, on Pump.fun tokens, the bonding curve. Holder counts and the concentration split come from GeckoTerminal.'));
+    } catch (e) { if (cur === 'holders') { body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Holders are not available right now.')); } }
+  }
+  const show = (k) => { cur = k; mark(); body.textContent = ''; body.appendChild(h('div', { class: 'note' }, 'Loading…')); if (k === 'trades') loadTrades(); else loadHolders(); };
+  const mk = (k, label) => { const b = h('button', { type: 'button', class: 'rb' }, label); b.addEventListener('click', () => show(k)); tabBtn[k] = b; tabs.appendChild(b); };
+  mk('trades', 'Trades'); mk('holders', 'Holders');
+  wrap.appendChild(tabs); wrap.appendChild(body);
+  show('trades');
+  timer = setInterval(() => { if (!wrap.isConnected || openId !== 'sol:' + addr) { clearInterval(timer); return; } if (cur === 'trades') loadTrades(); }, 20000);
+  return wrap;
 }
 async function openSol(addr) {
   openId = 'sol:' + addr; setHash('sol:' + addr);
@@ -1029,7 +1103,7 @@ async function openSol(addr) {
   const sheet = h('div', { class: 'sheet' });
   sheet.appendChild(closeBtn());
   if (t.banner) sheet.appendChild(bannerEl(t.banner));
-  sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: t.sym, img: t.img }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links), h('span', { class: 'tag' }, 'SOL'), t.pump ? h('span', { class: 'tag pf' }, 'PUMP') : null), h('div', { class: 'sub' }, t.name))));
+  sheet.appendChild(h('div', { class: 'who' }, avatar({ sym: t.sym, img: t.img }), h('div', { class: 'nm' }, h('div', { class: 'symline' }, h('h2', null, t.sym), socLinks(t.links), h('span', { class: 'tag' }, 'SOL'), t.pump ? h('span', { class: 'tag pf' }, 'PUMP') : null, ddBadge(t.dd)), h('div', { class: 'sub' }, t.name))));
   sheet.appendChild(h('div', { class: 'big' }, fmtPrice(t.price_usd)));
   const c24 = t.wins['24h'].chg;
   sheet.appendChild(h('div', { class: pctClass(c24) }, c24 == null ? '24h change not available' : '24h ' + fmtPct(c24)));
@@ -1051,6 +1125,7 @@ async function openSol(addr) {
   });
   act.appendChild(h('div', { class: 'note' }, 'Green is buys, red is sells (transaction counts).'));
   sheet.appendChild(act);
+  sheet.appendChild(solBox(t));
   const copy = h('button', { class: 'btn ghost', type: 'button' }, 'Copy');
   copy.addEventListener('click', () => { try { navigator.clipboard.writeText(t.addr); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Select manually'; } });
   sheet.appendChild(h('div', { class: 'ca' }, h('code', null, t.addr), copy));

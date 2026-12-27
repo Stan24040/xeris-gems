@@ -32,11 +32,11 @@ const overrides = new Map(); // id -> { name, sym, desc, img } set from the admi
 const slotInfo = { slot: null, msPerSlot: null, at: 0 };
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-async function getJson(url, timeout) {
+async function getJson(url, timeout, headers) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeout || 12000);
   try {
-    const r = await fetch(url, { signal: ac.signal });
+    const r = await fetch(url, headers ? { signal: ac.signal, headers } : { signal: ac.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return await r.json();
   } finally { clearTimeout(timer); }
@@ -1582,6 +1582,101 @@ async function solView(addr) {
   if (solCache.size > 400) solCache.delete(solCache.keys().next().value);
   return v;
 }
+
+// ── DexData dex-paid status (server side only; the key never reaches the browser) ──
+const DD_BASE = process.env.DD_BASE || 'https://api.dexdata.org';
+const DD_KEY = process.env.DEXDATA_API_KEY || '';
+const ddCache = new Map();
+async function ddPaid(addr) {
+  if (!DD_KEY) return null;
+  const hit = ddCache.get(addr);
+  if (hit && Date.now() - hit.t < (hit.v ? 600e3 : 120e3)) return hit.v;
+  let v = null;
+  try {
+    let j = await getJson(DD_BASE + '/v1/tokens/' + addr + '/paid', 6000, { 'x-api-key': DD_KEY, accept: 'application/json' });
+    if (j && j.data && typeof j.data === 'object' && j.paid === undefined) j = j.data;
+    if (j && j.paid === true) {
+      let at = j.paidAt, ms = null;
+      if (typeof at === 'number') ms = at < 1e12 ? at * 1000 : at;
+      else if (typeof at === 'string' && at) { const d = Date.parse(at); if (!Number.isNaN(d)) ms = d; }
+      v = { paid: true, at: ms, url: urlOk(j.url, ['dexdata.org']) ? j.url : null };
+    }
+  } catch (e) { v = null; }
+  ddCache.set(addr, { t: Date.now(), v });
+  if (ddCache.size > 500) ddCache.delete(ddCache.keys().next().value);
+  return v;
+}
+
+// ── Solana trades + holders ──────────────────────────────────────────────────
+const SOL_RPC = process.env.SOL_RPC || 'https://api.mainnet-beta.solana.com';
+const solTradesCache = new Map(), solHoldCache = new Map();
+const SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{60,100}$/;
+async function solTrades(addr) {
+  const hit = solTradesCache.get(addr);
+  if (hit && Date.now() - hit.t < 15000) return hit.v;
+  const v = await solView(addr);
+  if (!v) return null;
+  const j = await getJson(GT_BASE + '/api/v2/networks/solana/pools/' + v.pair + '/trades', 10000);
+  const out = [];
+  for (const x of (Array.isArray(j && j.data) ? j.data : [])) {
+    const a = x && x.attributes; if (!a) continue;
+    const side = a.to_token_address === addr ? 'buy' : a.from_token_address === addr ? 'sell' : (a.kind === 'sell' ? 'sell' : 'buy');
+    const tok = Number(side === 'buy' ? a.to_token_amount : a.from_token_amount);
+    const usd = Number(a.volume_in_usd);
+    const t = Date.parse(a.block_timestamp);
+    if (!Number.isFinite(t) || !Number.isFinite(usd)) continue;
+    const w = SOL_RE.test(String(a.tx_from_address || '')) ? a.tx_from_address : '';
+    out.push({ t, side, usd, tok: Number.isFinite(tok) ? tok : null, w, s: SIG_RE.test(String(a.tx_hash || '')) ? a.tx_hash : '' });
+  }
+  out.sort((p1, p2) => p2.t - p1.t);
+  const val = { trades: out.slice(0, 100), sym: v.sym };
+  solTradesCache.set(addr, { t: Date.now(), v: val });
+  if (solTradesCache.size > 300) solTradesCache.delete(solTradesCache.keys().next().value);
+  return val;
+}
+async function solRpc(method, params) {
+  const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), 9000);
+  try {
+    const r = await fetch(SOL_RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: ac.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json(); if (j.error) throw new Error('rpc');
+    return j.result;
+  } finally { clearTimeout(timer); }
+}
+async function solHolders(addr) {
+  const hit = solHoldCache.get(addr);
+  if (hit && Date.now() - hit.t < 60000) return hit.v;
+  const v = await solView(addr);
+  if (!v) return null;
+  const out = { count: null, dist: null, top: [], top_ok: false, sym: v.sym };
+  try {
+    const j = await getJson(GT_BASE + '/api/v2/networks/solana/tokens/' + addr + '/info', 10000);
+    const hd = j && j.data && j.data.attributes && j.data.attributes.holders;
+    if (hd) {
+      if (Number.isFinite(Number(hd.count))) out.count = Number(hd.count);
+      const d = hd.distribution_percentage;
+      if (d && typeof d === 'object') { const g = (k) => (Number.isFinite(Number(d[k])) ? Number(d[k]) : null); out.dist = { top10: g('top_10'), t11_20: g('11_20'), t21_30: g('21_30'), t31_40: g('31_40'), rest: g('rest') }; }
+    }
+  } catch (e) { /* summary not available */ }
+  try {
+    const [sup, big] = await Promise.all([solRpc('getTokenSupply', [addr]), solRpc('getTokenLargestAccounts', [addr])]);
+    const total = Number(sup && sup.value && sup.value.uiAmount);
+    const accs = (big && Array.isArray(big.value) ? big.value : []).slice(0, 20);
+    if (total > 0 && accs.length) {
+      const infos = await solRpc('getMultipleAccounts', [accs.map((x) => x.address), { encoding: 'jsonParsed' }]);
+      const rows = infos && Array.isArray(infos.value) ? infos.value : [];
+      accs.forEach((x, i) => {
+        const owner = rows[i] && rows[i].data && rows[i].data.parsed && rows[i].data.parsed.info && rows[i].data.parsed.info.owner;
+        const bal = Number(x.uiAmount); if (!(bal >= 0)) return;
+        out.top.push({ a: SOL_RE.test(String(owner || '')) ? owner : x.address, bal, pct: bal / total * 100, usd: v.price_usd != null ? bal * v.price_usd : null });
+      });
+      out.top_ok = out.top.length > 0;
+    }
+  } catch (e) { /* rpc not available */ }
+  solHoldCache.set(addr, { t: Date.now(), v: out });
+  if (solHoldCache.size > 300) solHoldCache.delete(solHoldCache.keys().next().value);
+  return out;
+}
 const solListCache = new Map();
 function solPools(j) {
   const inc = new Map();
@@ -1670,7 +1765,7 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (p === '/api/sol-list') {
-      if (recent(solHits, ip, 60e3).length >= 30) return sendJson(res, 429, { error: 'Too many look-ups. Try again in a minute.' }, true);
+      if (recent(solHits, ip, 60e3).length >= 90) return sendJson(res, 429, { error: 'Too many look-ups. Try again in a minute.' }, true);
       solHits.get(ip).push(Date.now());
       solList(['new', 'pump'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : 'trending').then((v) => sendJson(res, 200, v, true)).catch(() => sendJson(res, 502, { error: 'Solana data is not available right now' }));
       return;
@@ -1681,13 +1776,15 @@ const server = http.createServer((req, res) => {
       if (!SOL_RE.test(addr)) return sendJson(res, 400, { error: 'That is not a Solana address' });
       if (recent(solHits, ip, 60e3).length >= 30) return sendJson(res, 429, { error: 'Too many look-ups. Try again in a minute.' }, true);
       solHits.get(ip).push(Date.now());
+      if (parts[1] === 'trades') { solTrades(addr).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }, true))).catch(() => sendJson(res, 502, { error: 'Trades are not available right now' }, true)); return; }
+      if (parts[1] === 'holders') { solHolders(addr).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }, true))).catch(() => sendJson(res, 502, { error: 'Holders are not available right now' }, true)); return; }
       if (parts[1] === 'chart') {
         const tf = url.searchParams.get('tf') || '15m';
         if (!GT_TF[tf]) return sendJson(res, 400, { error: 'bad timeframe' });
         solView(addr).then((v) => (v ? solCandles(v.pair, tf).then((c) => sendJson(res, 200, { candles: c, mc_candles: [], tf, since: c.length ? c[0][0] : null }, true)) : sendJson(res, 404, { error: 'not found' }))).catch(() => sendJson(res, 502, { error: 'Chart not available right now' }));
         return;
       }
-      solView(addr).then((v) => (v ? sendJson(res, 200, v, true) : sendJson(res, 404, { error: 'No Solana trading pair found for that address' }))).catch(() => sendJson(res, 502, { error: 'Solana data is not available right now' }));
+      solView(addr).then(async (v) => (v ? sendJson(res, 200, Object.assign({}, v, { dd: await ddPaid(addr) }), true) : sendJson(res, 404, { error: 'No Solana trading pair found for that address' }))).catch(() => sendJson(res, 502, { error: 'Solana data is not available right now' }));
       return;
     }
     if (p.startsWith('/api/holders/')) {
