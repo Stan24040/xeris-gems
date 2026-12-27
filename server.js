@@ -664,10 +664,41 @@ async function holdersView(id, kind) {
   const total = rec.m.total > 0 ? rec.m.total : 0;
   r.rows.sort((p, q) => q.raw - p.raw);
   tokenHolderAddrs.set(id, r.rows.map((x) => x.a));
+  const px = !isXrs && rec.m.px > 0 && xrsUsd > 0 ? rec.m.px * xrsUsd : 0;
+  const st = new Map();
+  if (!isXrs) for (const x of (tradesMem.get(id) || [])) {
+    let o = st.get(x.w); if (!o) { o = { bu: 0, bk: 0, su: 0, sk: 0 }; st.set(x.w, o); }
+    if (x.side === 'buy') { o.bu += x.usd || 0; o.bk += x.tok || 0; } else { o.su += x.usd || 0; o.sk += x.tok || 0; }
+  }
+  const creator = rec.m.creator, links = !isXrs && creator ? devLinks.get(creator) : null;
+  const rawOf = new Map(); for (const x of r.rows) rawOf.set(x.a, x.raw);
+  const row = (x) => {
+    const o = { a: x.a, bal: x.raw / 1e9, pct: total > 0 ? x.raw / total * 100 : null, dev: x.a === creator, linked: !!(links && links.has(x.a) && x.a !== creator) };
+    if (px > 0) o.usd = x.raw / 1e9 * px;
+    if (!isXrs && rec.m.pool && x.a === rec.m.pool) o.pool = true;
+    const s = st.get(x.a);
+    if (s && s.bu > 0 && s.bk > 0 && px > 0) {
+      const avg = s.bu / s.bk;
+      o.avg_mc = avg * (total / 1e9);
+      o.mult = (s.su + o.usd) / s.bu;
+      if (s.sk > 0) { const realized = s.su - s.sk * avg; o.tag = realized > 0 ? 'Took profit' : realized < 0 ? 'Cutting losses' : null; }
+    }
+    return o;
+  };
+  let cluster = null;
+  if (!isXrs && creator) {
+    const devRaw = rawOf.get(creator) || 0, list = [];
+    if (links) for (const [w, e] of links) { const raw = rawOf.get(w) || 0; list.push({ a: w, bal: raw / 1e9, pct: total > 0 ? raw / total * 100 : 0, dir: e.dir, t: e.t }); }
+    list.sort((p, q) => q.bal - p.bal);
+    const held = list.filter((x) => x.bal > 0);
+    cluster = { dev: creator, dev_pct: total > 0 ? devRaw / total * 100 : 0, linked_seen: list.length, linked: held.slice(0, 20), pct: total > 0 ? (devRaw + held.reduce((n, x) => n + x.bal * 1e9, 0)) / total * 100 : 0, wallets: held.length + (devRaw > 0 ? 1 : 0) };
+  }
   const v = {
     count: r.count,
     supply: total / 1e9,
-    holders: r.rows.slice(0, 50).map((x) => ({ a: x.a, bal: x.raw / 1e9, pct: total > 0 ? x.raw / total * 100 : null, dev: x.a === rec.m.creator })),
+    holders: r.rows.slice(0, 50).map(row),
+    cluster,
+    since: !isXrs && (tradesMem.get(id) || []).length ? tradesMem.get(id)[tradesMem.get(id).length - 1].t : null,
     t: Date.now(),
   };
   holdersCache.set(ck, { t: Date.now(), v });
@@ -772,7 +803,7 @@ const tradesMem = new Map();      // token id (or 'xrs') -> trades, newest first
 const tradeSigs = new Set();
 const tradeMethods = {};          // method name -> count (for diagnosis, shown on /healthz)
 const tradeScan = { last: 0, busy: false, started: false };
-const TRADES_KEEP = 200;
+const TRADES_KEEP = 1000;
 const BACKFILL_SLOTS = Number(process.env.TRADES_BACKFILL_SLOTS) || 6000;
 
 function tradeTarget(contractId) {
@@ -863,6 +894,31 @@ function activityView(rec, usd) {
   }
   return { from: actFrom, wins };
 }
+// ── Dev links: wallets that exchanged tokens or XRS directly with a token's dev wallet ──
+const devLinks = new Map();   // creator -> Map(wallet -> { t, dir: 'out' (dev sent) | 'in' (sent to dev), n })
+const txTypes = {};           // tx_type -> count (diagnosis, shown on /healthz)
+const txSample = {};          // tx_type -> field names of the first one seen (names only)
+function addLink(dev, w, dir, t) {
+  let m = devLinks.get(dev); if (!m) { m = new Map(); devLinks.set(dev, m); }
+  const cur = m.get(w);
+  if (cur) { cur.n++; cur.t = Math.max(cur.t, t); if (cur.dir !== dir) cur.dir = 'both'; }
+  else { if (m.size >= 200) return; m.set(w, { t, dir, n: 1 }); }
+  const e = m.get(w);
+  if (db) db.collection('devlinks').updateOne({ _id: dev + ':' + w }, { $set: { dev, w, dir: e.dir, t: e.t, n: e.n } }, { upsert: true }).catch(() => {});
+}
+function linkTx(tx, t, creators) {
+  const from = String(tx.from || '');
+  const d = tx.details && typeof tx.details === 'object' ? tx.details : {}, a = d.args && typeof d.args === 'object' ? d.args : {};
+  const isCall = /^contract_call/.test(String(tx.tx_type || ''));
+  if (isCall && !/transfer|send/i.test(String(d.method || ''))) return;
+  const c = [tx.recipient, d.to, d.recipient, d.destination, d.receiver, d.to_address, a.to, a.recipient, a.destination, a.receiver, a.to_address, a.dest];
+  if (!isCall) c.unshift(tx.to);
+  let to = '';
+  for (const x of c) if (typeof x === 'string' && ADDR_RE.test(x)) { to = x; break; }
+  if (!to || !ADDR_RE.test(from) || to === from) return;
+  if (creators.has(from)) addLink(from, to, 'out', t);
+  if (creators.has(to)) addLink(to, from, 'in', t);
+}
 async function scanTrades() {
   if (tradeScan.busy || !(slotInfo.slot > 0)) return;
   tradeScan.busy = true;
@@ -880,14 +936,19 @@ async function scanTrades() {
       if (Math.min(...b.map((x) => x.slot)) <= tradeScan.last + 1) break;
     }
     todo.sort((x, y) => x.slot - y.slot);
+    const creators = new Set(); for (const r of tokens.values()) if (r.m && ADDR_RE.test(r.m.creator)) creators.add(r.m.creator);
     let pendingSlot = 0, saved = 0;
     for (const bl of todo) {
       const d = await getJson(RPC + '/v2/block/slot/' + bl.slot, 10000).catch(() => null);
       const txs = (d && d.data && d.data.transactions) || [];
       for (const tx of txs) {
-        if (!/^contract_call/.test(String(tx.tx_type || ''))) continue;
+        const ty = String(tx.tx_type || '?').split(':')[0];
+        txTypes[ty] = (txTypes[ty] || 0) + 1;
+        if (!txSample[ty]) txSample[ty] = { tx: Object.keys(tx).slice(0, 20), details: tx.details && typeof tx.details === 'object' ? Object.keys(tx.details).slice(0, 20) : null, args: tx.details && tx.details.args && typeof tx.details.args === 'object' ? Object.keys(tx.details.args).slice(0, 20) : null };
+        if (!/^contract_call/.test(String(tx.tx_type || ''))) { try { linkTx(tx, bl.ts || Date.now(), creators); } catch (e) { /* ignore */ } continue; }
         const tr = parseTrade(tx, bl.ts || Date.now());
-        if (!tr || tradeSigs.has(tr.s)) continue;
+        if (!tr) { try { linkTx(tx, bl.ts || Date.now(), creators); } catch (e) { /* ignore */ } continue; }
+        if (tradeSigs.has(tr.s)) continue;
         let ok = false;
         try {
           const f = await getJson(RPC + '/v2/tx/' + encodeURIComponent(tr.s), 8000);
@@ -996,6 +1057,11 @@ async function initDb() {
       }
       if (maxSlotTs) tradeScan.resumeTs = maxSlotTs;
     } catch (e) { console.log('[db] trades load: ' + e.message); }
+    try {
+      for (const d of await db.collection('devlinks').find({}).limit(5000).toArray()) {
+        if (d && ADDR_RE.test(String(d.dev)) && ADDR_RE.test(String(d.w))) { let m = devLinks.get(d.dev); if (!m) { m = new Map(); devLinks.set(d.dev, m); } m.set(d.w, { t: num(d.t), dir: ['out', 'in', 'both'].includes(d.dir) ? d.dir : 'out', n: num(d.n) || 1 }); }
+      }
+    } catch (e) { console.log('[db] devlinks load: ' + e.message); }
     try {
       for (const d of await db.collection('images').find({}).toArray()) {
         if (d && typeof d._id === 'string' && d.data) { const buf = Buffer.from(d.data.buffer || d.data); const ct = imgType(buf); if (ct) uploads.set(d._id, { ct, buf }); }
@@ -1452,7 +1518,7 @@ const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
 
   if (p === '/' || p === '/index.html') statHit(req, 'page');
-  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods });
+  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods, tx_types: txTypes, tx_samples: txSample, dev_links: Array.from(devLinks.values()).reduce((n, m) => n + m.size, 0) });
 
   if (p.startsWith('/api/')) {
     const ip = ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?';

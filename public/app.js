@@ -761,11 +761,39 @@ function holdersBox(t, sym, withHolders, hname) {
       if (cur !== (kind === 'wrapped' ? 'wrapped' : 'holders')) return;
       body.textContent = '';
       if (!d.holders.length) { body.appendChild(h('div', { class: 'note' }, 'No holders yet.')); return; }
+      if (d.cluster) {
+        const c = d.cluster, box2 = h('div', { class: 'dcl' });
+        const pf = (p) => (p < 0.1 && p > 0 ? p.toFixed(3) : p.toFixed(2)) + '%';
+        box2.appendChild(h('div', { class: 'dct' }, 'DEV & LINKED WALLETS'));
+        box2.appendChild(h('div', { class: 'dcb' }, h('b', null, pf(c.pct)), h('span', null, ' of supply across ' + c.wallets + ' wallet' + (c.wallets === 1 ? '' : 's'))));
+        const dv = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short(c.dev)); copyAddr(c.dev, dv);
+        box2.appendChild(h('div', { class: 'dcr' }, dv, h('span', { class: 'tag' }, 'Dev'), h('span', { class: 'hp' }, pf(c.dev_pct))));
+        c.linked.forEach((x) => {
+          const wa = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short(x.a)); copyAddr(x.a, wa);
+          box2.appendChild(h('div', { class: 'dcr' }, wa, h('span', { class: 'tag lnk' }, x.dir === 'in' ? 'Sent to dev' : x.dir === 'both' ? 'Linked' : 'From dev'), h('span', { class: 'hp' }, pf(x.pct))));
+        });
+        box2.appendChild(h('div', { class: 'note' }, c.linked_seen ? 'Linked means the wallet sent or received tokens or XRS directly with the dev wallet in transactions the screener has read. Wallets funded in other ways cannot be seen.' : 'No wallets linked to the dev have been seen yet. The screener only sees transfers made while it has been reading the chain.'));
+        body.appendChild(box2);
+      }
       d.holders.forEach((x, i) => {
         const a = h('span', { class: 'ha', title: 'Tap to copy the wallet address' }, short(x.a)); copyAddr(x.a, a);
-        body.appendChild(h('div', { class: 'hrow' }, h('span', { class: 'hn' }, String(i + 1)), a, x.dev ? h('span', { class: 'tag' }, 'Dev') : null,
-          h('span', { class: 'hp' }, x.pct == null ? '' : x.pct.toFixed(x.pct < 0.1 ? 3 : 2) + '%'), h('span', { class: 'hb' }, fmtCompact(x.bal) + (x.usd ? ' · ' + fmtUsd(x.usd) : ''))));
+        const tags = [];
+        if (x.dev) tags.push(h('span', { class: 'tag' }, 'Dev'));
+        if (x.linked) tags.push(h('span', { class: 'tag lnk' }, 'Linked'));
+        if (x.pool) tags.push(h('span', { class: 'tag pl' }, 'Pool'));
+        if (x.tag) tags.push(h('span', { class: 'tag ' + (x.tag === 'Took profit' ? 'tp' : 'cl') }, x.tag));
+        const pct = x.pct == null ? '' : x.pct.toFixed(x.pct < 0.1 ? 3 : 2) + '%';
+        const l2 = 'Holds ' + (pct || '—') + (x.avg_mc != null ? ' · Avg. entry ' + fmtUsd(x.avg_mc) + ' MC' : ' · ' + fmtCompact(x.bal) + ' ' + sym);
+        let pnl = null;
+        if (x.mult != null && isFinite(x.mult)) {
+          const upx = x.mult >= 1;
+          pnl = h('span', { class: upx ? 'up' : 'down' }, (upx ? '▲ ' : '▼ ') + (x.mult >= 2 ? x.mult.toFixed(x.mult >= 10 ? 0 : 1) + '×' : Math.abs((x.mult - 1) * 100).toFixed(1) + '%'));
+        }
+        body.appendChild(h('div', { class: 'hrow hr2' }, h('span', { class: 'hn' }, String(i + 1)),
+          h('div', { class: 'hmid' }, h('div', { class: 'hl1' }, a, tags), h('div', { class: 'hl2' }, l2)),
+          h('div', { class: 'hrt' }, h('b', null, x.usd == null ? fmtCompact(x.bal) : fmtUsd(x.usd)), pnl)));
       });
+      if (d.holders.some((x) => x.mult != null)) body.appendChild(h('div', { class: 'note' }, 'Up or down uses the trades the screener has recorded' + (d.since ? ' since ' + new Date(d.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + ': what a wallet sold plus what it still holds, against what it bought. Wallets with no recorded buys show no figure. Values are estimates.'));
       if (t.id === 'xrs' && kind === 'wrapped') body.appendChild(h('div', { class: 'note' }, 'Holders of wrapped XRS (wXRS), straight from the Xeris node.'));
       if (d.native) body.appendChild(h('div', { class: 'note' }, 'The node has no list of native holders, so this ranks the ' + d.seen + ' wallets the screener has seen (of ' + Number(d.count).toLocaleString() + ' accounts). Company wallets are left out, as in the circulating supply. Shares are of the circulating supply.'));
       if (!d.native && d.count > d.holders.length) body.appendChild(h('div', { class: 'note' }, 'Showing the top ' + d.holders.length + ' holders. Balances come from the Xeris node and may include the bonding curve and pool wallets.'));
@@ -799,7 +827,10 @@ function infoCard(t) {
   if (i.token_id) card.appendChild(irow(t.sym + ' token', copyChip(i.token_id)));
   card.appendChild(irow('Contract', copyChip(t.id)));
   if (i.creator) card.appendChild(irow('Dev', copyChip(i.creator)));
+  const dlCell = h('span', null, 'Checking…');
+  fetch('/api/holders/' + encodeURIComponent(t.id)).then((r) => (r.ok ? r.json() : null)).then((d) => { const c = d && d.cluster; dlCell.textContent = c ? c.pct.toFixed(2) + '% across ' + c.wallets + ' wallet' + (c.wallets === 1 ? '' : 's') + (c.linked_seen ? '' : ' (no linked wallets seen yet)') : 'Unavailable'; }).catch(() => { dlCell.textContent = 'Unavailable'; });
   card.appendChild(irow('Dev holds now', i.dev_hold ? i.dev_hold.pct.toFixed(2) + '% · ' + fmtCompact(i.dev_hold.amount) + ' ' + t.sym : 'Unavailable'));
+  card.appendChild(irow('Dev + linked wallets', dlCell));
   if (i.other_launches && i.other_launches.length) {
     const box = h('span', { class: 'chips' });
     i.other_launches.forEach((o) => {
