@@ -953,8 +953,8 @@ function setChain(c) {
 }
 function renderChains() {
   const box = $('#chains'); box.textContent = '';
-  [['xeris', 'Xeris', '/logo.png'], ['sol', 'Solana', null]].forEach(([k, label, img]) => {
-    const b = h('button', { type: 'button', class: 'chn' + (chain === k ? ' on' : '') }, k === 'xeris' ? h('img', { src: img, alt: '', width: '18', height: '18' }) : h('i', { class: 'sold' }), label);
+  [['xeris', 'Xeris', '/xeris-x.png'], ['sol', 'Solana', null]].forEach(([k, label, img]) => {
+    const b = h('button', { type: 'button', class: 'chn' + (chain === k ? ' on' : '') }, k === 'xeris' ? h('img', { src: img, alt: '', width: "20", height: "20" }) : h('i', { class: 'sold' }), label);
     b.addEventListener('click', () => { if (chain !== k) setChain(k); });
     box.appendChild(b);
   });

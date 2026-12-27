@@ -1118,6 +1118,7 @@ const STATIC = {
   '/admin.js': ['admin.js', 'application/javascript; charset=utf-8'],
   '/logo.png': ['logo.png', 'image/png'],
   '/xrs.png': ['xrs.png', 'image/png'],
+  '/xeris-x.png': ['xeris-x.png', 'image/png'],
   '/ari-logo.png': ['ari-logo.png', 'image/png'],
   '/ari-banner.jpg': ['ari-banner.jpg', 'image/jpeg'],
   '/fonts/inter-400.woff': ['fonts/inter-400.woff', 'font/woff'],
