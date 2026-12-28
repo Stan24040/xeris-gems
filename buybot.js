@@ -10,10 +10,14 @@ const MAX_AGE_MS = Number(process.env.BUYBOT_MAX_AGE_MS) || 3 * 60e3;   // never
 const MAX_CHATS = 300, MAX_TOKENS = 10, QUEUE_MAX = 15, SPACING_MS = 3000;   // Telegram allows about 20 messages a minute per group
 const LOGO_EMOJI = /^\d{5,25}$/.test(process.env.BUYBOT_LOGO_EMOJI || '') ? process.env.BUYBOT_LOGO_EMOJI : '';   // optional Telegram custom emoji id used instead of the green squares
 const BANNER_ON = process.env.BUYBOT_BANNER !== 'off';
-const BANNER_URL = process.env.BUYBOT_BANNER_URL || (SITE_URL + '/buy-banner.jpg');
+// two banners: Xeris for XRS buys, GemTools for every token buy
+const BANNERS = {
+  xeris: process.env.BUYBOT_BANNER_XERIS_URL || (SITE_URL + '/buy-banner-xeris.jpg'),
+  gem: process.env.BUYBOT_BANNER_URL || (SITE_URL + '/buy-banner.jpg'),
+};
 const SIG_RE = /^[A-Za-z0-9]{60,100}$/;
 
-const state = { ctx: null, me: null, armed: false, on: false, offset: 0, bannerId: '', bannerFails: 0 };
+const state = { ctx: null, me: null, armed: false, on: false, offset: 0, bannerId: { xeris: '', gem: '' }, bannerFails: { xeris: 0, gem: 0 } };
 const chats = new Map();        // chat id (string) -> { tokens:Set, minUsd:number, q:[], last:number, pause:number }
 const seen = new Set();         // signatures already announced
 
@@ -56,7 +60,7 @@ async function tg(method, body, ms) {
 function chatCfg(id, create) {
   id = String(id);
   let c = chats.get(id);
-  if (!c && create) { c = { tokens: new Set(), minUsd: 0, all: false, q: [], last: 0, pause: 0 }; chats.set(id, c); }
+  if (!c && create) { c = { tokens: new Set(), minUsd: 0, all: false, banner: '', noBanner: false, q: [], last: 0, pause: 0 }; chats.set(id, c); }
   return c;
 }
 async function persist(id) {
@@ -64,8 +68,8 @@ async function persist(id) {
   if (!db) return;
   const c = chats.get(String(id));
   try {
-    if (!c || (!c.tokens.size && !c.minUsd && !c.all)) await db.collection('buybot').deleteOne({ _id: String(id) });
-    else await db.collection('buybot').updateOne({ _id: String(id) }, { $set: { tokens: Array.from(c.tokens), minUsd: c.minUsd, all: !!c.all, u: Date.now() } }, { upsert: true });
+    if (!c || (!c.tokens.size && !c.minUsd && !c.all && !c.banner && !c.noBanner)) await db.collection('buybot').deleteOne({ _id: String(id) });
+    else await db.collection('buybot').updateOne({ _id: String(id) }, { $set: { tokens: Array.from(c.tokens), minUsd: c.minUsd, all: !!c.all, banner: c.banner || '', noBanner: !!c.noBanner, u: Date.now() } }, { upsert: true });
   } catch (e) { console.log('[buybot] save failed: ' + e.message); }
 }
 async function load() {
@@ -75,7 +79,7 @@ async function load() {
     for (const d of await db.collection('buybot').find({}).limit(MAX_CHATS).toArray()) {
       const c = chatCfg(d._id, true);
       for (const t of d.tokens || []) c.tokens.add(String(t));
-      c.minUsd = Number(d.minUsd) || 0; c.all = !!d.all;
+      c.minUsd = Number(d.minUsd) || 0; c.all = !!d.all; c.banner = String(d.banner || ''); c.noBanner = !!d.noBanner;
     }
     console.log('[buybot] loaded ' + chats.size + ' chats');
   } catch (e) { console.log('[buybot] load failed: ' + e.message); }
@@ -92,16 +96,19 @@ async function drain() {
   for (const [id, c] of chats) {
     if (!c.q.length || now < c.pause || now - c.last < SPACING_MS) continue;
     const msg = c.q.shift(); c.last = now;
-    const usePhoto = BANNER_ON && state.bannerFails < 3 && !msg.noPhoto && msg.text.length <= 1000;
+    const bn = msg.banner === 'xeris' ? 'xeris' : 'gem';
+    const own = !!c.banner;   // this chat set its own banner
+    const usePhoto = BANNER_ON && !c.noBanner && (own || state.bannerFails[bn] < 3) && !msg.noPhoto && msg.text.length <= 1000;
     const r = usePhoto
-      ? await tg('sendPhoto', { chat_id: id, photo: state.bannerId || BANNER_URL, caption: msg.text, parse_mode: 'HTML', reply_markup: msg.reply_markup })
-      : await tg('sendMessage', Object.assign({ chat_id: id, parse_mode: 'HTML', disable_web_page_preview: true }, msg));
+      ? await tg('sendPhoto', { chat_id: id, photo: c.banner || state.bannerId[bn] || BANNERS[bn], caption: msg.text, parse_mode: 'HTML', reply_markup: msg.reply_markup })
+      : await tg('sendMessage', { chat_id: id, text: msg.text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: msg.reply_markup });
     if (r && r.ok) {
-      if (usePhoto) { state.bannerFails = 0; const ph = r.result && r.result.photo; if (!state.bannerId && Array.isArray(ph) && ph.length) state.bannerId = ph[ph.length - 1].file_id || ''; }
+      if (usePhoto && !own) { state.bannerFails[bn] = 0; const ph = r.result && r.result.photo; if (!state.bannerId[bn] && Array.isArray(ph) && ph.length) state.bannerId[bn] = ph[ph.length - 1].file_id || ''; }
       continue;
     }
     if (usePhoto && r && r.error_code === 400 && !(LOGO_EMOJI && /emoji|entit|parse/i.test(r.description || '') && msg.text.includes('<tg-emoji'))) {
-      state.bannerFails++; state.bannerId = ''; msg.noPhoto = true; c.q.unshift(msg); c.last = 0;   // the banner could not be sent: post this alert as plain text
+      if (own) { c.banner = ''; persist(id); console.log('[buybot] a chat banner was refused and was cleared'); }
+      else { state.bannerFails[bn]++; state.bannerId[bn] = ''; msg.noPhoto = true; } c.q.unshift(msg); c.last = 0;   // the banner could not be sent: post this alert as plain text
       console.log('[buybot] banner was refused (' + String(r.description || '').slice(0, 60) + '), sending text only'); continue;
     }
     const code = r && r.error_code;
@@ -157,7 +164,7 @@ function alertMsg(tr, rec, held) {
   if (SIG_RE.test(tr.s || '')) row1.push({ text: '🔎 Transaction', url: EXPLORER_TX + tr.s + '?network=mainnet' });
   const kb = [row1];
   if (state.ctx.botUrl) kb.push([{ text: '🤖 Buy with GemBot', url: state.ctx.botUrl }]);
-  return { text: lines.join('\n'), reply_markup: { inline_keyboard: kb } };
+  return { text: lines.join('\n'), reply_markup: { inline_keyboard: kb }, banner: isXrs ? 'xeris' : 'gem' };
 }
 const withTimeout = (p, ms) => Promise.race([p, new Promise((ok) => setTimeout(() => ok(null), ms))]);
 // called by the screener for every confirmed trade it reads from a block
@@ -183,7 +190,7 @@ function onBuy(tr) {
 const HELP = '<b>Gemtools buy alerts</b>\n\nPosts a message here each time someone buys a token you track.\n\n'
   + '/track <code>contract address</code> – start tracking a token\n/untrack <code>contract address</code> – stop\n/list – tokens tracked here\n'
   + '/track <code>xrs</code> – buys of XRS on the Xeris DEX\n/trackall <code>on</code> or <code>off</code> – every launchpad token plus XRS\n'
-  + '/minbuy <code>usd</code> – ignore buys below this amount (0 = all)\n\nIn groups, only group admins can change settings.';
+  + '/minbuy <code>usd</code> – ignore buys below this amount (0 = all)\n/setbanner – use your own picture on alerts (reply to a picture, or send one with this as the caption)\n/resetbanner – back to the default banner\n/banner <code>off</code> or <code>on</code> – hide or show the banner\n\nIn groups, only group admins can change settings.';
 async function isAllowed(msg) {
   if (msg.chat.type === 'private') return true;
   const r = await tg('getChatMember', { chat_id: msg.chat.id, user_id: msg.from && msg.from.id });
@@ -196,15 +203,34 @@ async function handle(msg) {
     const ids = msg.entities.filter((e) => e && e.type === 'custom_emoji' && e.custom_emoji_id).map((e) => e.custom_emoji_id);
     if (ids.length) return reply(msg, 'Custom emoji id:\n<code>' + esc(ids[0]) + '</code>\n\nAdd it in Railway as BUYBOT_LOGO_EMOJI.');
   }
-  if (!msg || !msg.chat || typeof msg.text !== 'string' || msg.text.length > 400) return;
-  const m = /^\/(\w+)(?:@(\w+))?(?:\s+([\s\S]*))?$/.exec(msg.text.trim());
+  if (!msg || !msg.chat) return;
+  const body = typeof msg.text === 'string' ? msg.text : typeof msg.caption === 'string' ? msg.caption : null;   // a picture sent with /setbanner as its caption
+  if (body == null || body.length > 400) return;
+  const m = /^\/(\w+)(?:@(\w+))?(?:\s+([\s\S]*))?$/.exec(body.trim());
   if (!m) return;
   if (m[2] && state.me && m[2].toLowerCase() !== String(state.me.username || '').toLowerCase()) return;   // meant for another bot
   const cmd = m[1].toLowerCase(), arg = (m[3] || '').trim().split(/\s+/)[0] || '';
   if (cmd === 'start' || cmd === 'help') return reply(msg, HELP);
-  if (!['track', 'untrack', 'list', 'minbuy', 'trackall'].includes(cmd)) return;
+  if (!['track', 'untrack', 'list', 'minbuy', 'trackall', 'setbanner', 'resetbanner', 'banner'].includes(cmd)) return;
   if (!(await isAllowed(msg))) return reply(msg, 'Only group admins can do that.');
   const id = String(msg.chat.id);
+  if (cmd === 'setbanner' || cmd === 'resetbanner' || cmd === 'banner') {
+    if (!chats.has(id) && chats.size >= MAX_CHATS) return reply(msg, 'This bot is full right now. Try again later.');
+    const c = chatCfg(id, true);
+    if (cmd === 'resetbanner') { c.banner = ''; c.noBanner = false; await persist(id); return reply(msg, 'Back to the default banner.'); }
+    if (cmd === 'banner') {
+      if (!/^(on|off)$/i.test(arg)) return reply(msg, 'Usage: /banner off  or  /banner on');
+      c.noBanner = arg.toLowerCase() === 'off'; await persist(id);
+      return reply(msg, c.noBanner ? 'Alerts will be posted without a banner.' : 'Alerts will show the banner again.');
+    }
+    const ph = (msg.photo && msg.photo.length) ? msg.photo : (msg.reply_to_message && msg.reply_to_message.photo);
+    if (!Array.isArray(ph) || !ph.length) return reply(msg, 'Send a picture with /setbanner as its caption, or reply to a picture with /setbanner. A wide image (about 3 to 1, like 1280 by 427) looks best.');
+    const fid = String(ph[ph.length - 1].file_id || '');
+    const t = await tg('sendPhoto', { chat_id: msg.chat.id, photo: fid, caption: '✅ Banner saved. Buy alerts in this chat will use it. /resetbanner brings back the default.' });
+    if (!t || !t.ok) return reply(msg, 'I could not use that picture. Try another one.');
+    c.banner = fid; c.noBanner = false; await persist(id);
+    return;
+  }
   if (cmd === 'list') {
     const c = chats.get(id);
     if (!c || (!c.tokens.size && !c.all)) return reply(msg, 'No tokens tracked here yet. Use /track with a contract address.');
