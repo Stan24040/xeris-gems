@@ -12,6 +12,8 @@ http.createServer((req, res) => {
     if (!m) return send({ ok: false });
     if (m[1] === 'getMe') return send({ ok: true, result: { id: 1, username: 'TestBuyBot' } });
     if (m[1] === 'getChatMember') return send({ ok: true, result: { status: j.user_id === 1 ? 'administrator' : 'member' } });
+    if (m[1] === 'sendPhoto') { if (process.env.MOCK_REJECT_PHOTO) return send({ ok: false, error_code: 400, description: 'Bad Request: failed to get HTTP URL content' }); sent.push(Object.assign({ _photo: true }, j)); return send({ ok: true, result: { message_id: sent.length, photo: [{ file_id: 'small' }, { file_id: 'FILEID123' }] } }); }
+    if (m[1] === 'sendMessage' && process.env.MOCK_REJECT_EMOJI && String(j.text).includes('tg-emoji')) return send({ ok: false, error_code: 400, description: "Bad Request: can't parse entities" });
     if (m[1] === 'sendMessage') { sent.push(j); return send({ ok: true, result: { message_id: sent.length } }); }
     if (m[1] === 'getUpdates') { const out = queue.splice(0); if (out.length) return send({ ok: true, result: out }); return setTimeout(() => send({ ok: true, result: [] }), 400); }
     send({ ok: true, result: true });

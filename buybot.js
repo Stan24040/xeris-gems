@@ -8,9 +8,12 @@ const SITE_URL = (process.env.SITE_URL || 'https://gems.gemdexinfo.com').replace
 const EXPLORER_TX = process.env.EXPLORER_TX || 'https://explorer.xerisweb.com/tx/';
 const MAX_AGE_MS = Number(process.env.BUYBOT_MAX_AGE_MS) || 3 * 60e3;   // never announce a buy older than this
 const MAX_CHATS = 300, MAX_TOKENS = 10, QUEUE_MAX = 15, SPACING_MS = 3000;   // Telegram allows about 20 messages a minute per group
+const LOGO_EMOJI = /^\d{5,25}$/.test(process.env.BUYBOT_LOGO_EMOJI || '') ? process.env.BUYBOT_LOGO_EMOJI : '';   // optional Telegram custom emoji id used instead of the green squares
+const BANNER_ON = process.env.BUYBOT_BANNER !== 'off';
+const BANNER_URL = process.env.BUYBOT_BANNER_URL || (SITE_URL + '/buy-banner.jpg');
 const SIG_RE = /^[A-Za-z0-9]{60,100}$/;
 
-const state = { ctx: null, me: null, armed: false, on: false, offset: 0 };
+const state = { ctx: null, me: null, armed: false, on: false, offset: 0, bannerId: '', bannerFails: 0 };
 const chats = new Map();        // chat id (string) -> { tokens:Set, minUsd:number, q:[], last:number, pause:number }
 const seen = new Set();         // signatures already announced
 
@@ -89,9 +92,23 @@ async function drain() {
   for (const [id, c] of chats) {
     if (!c.q.length || now < c.pause || now - c.last < SPACING_MS) continue;
     const msg = c.q.shift(); c.last = now;
-    const r = await tg('sendMessage', Object.assign({ chat_id: id, parse_mode: 'HTML', disable_web_page_preview: true }, msg));
-    if (r && r.ok) continue;
+    const usePhoto = BANNER_ON && state.bannerFails < 3 && !msg.noPhoto && msg.text.length <= 1000;
+    const r = usePhoto
+      ? await tg('sendPhoto', { chat_id: id, photo: state.bannerId || BANNER_URL, caption: msg.text, parse_mode: 'HTML', reply_markup: msg.reply_markup })
+      : await tg('sendMessage', Object.assign({ chat_id: id, parse_mode: 'HTML', disable_web_page_preview: true }, msg));
+    if (r && r.ok) {
+      if (usePhoto) { state.bannerFails = 0; const ph = r.result && r.result.photo; if (!state.bannerId && Array.isArray(ph) && ph.length) state.bannerId = ph[ph.length - 1].file_id || ''; }
+      continue;
+    }
+    if (usePhoto && r && r.error_code === 400 && !(LOGO_EMOJI && /emoji|entit|parse/i.test(r.description || '') && msg.text.includes('<tg-emoji'))) {
+      state.bannerFails++; state.bannerId = ''; msg.noPhoto = true; c.q.unshift(msg); c.last = 0;   // the banner could not be sent: post this alert as plain text
+      console.log('[buybot] banner was refused (' + String(r.description || '').slice(0, 60) + '), sending text only'); continue;
+    }
     const code = r && r.error_code;
+    if (code === 400 && LOGO_EMOJI && /emoji|entit|parse/i.test(r.description || '') && msg.text.includes('<tg-emoji')) {
+      msg.text = msg.text.replace(/<tg-emoji[^>]*>(.*?)<\/tg-emoji>/g, '$1'); c.q.unshift(msg); c.last = 0;   // the logo emoji is not allowed for this bot: show the plain squares
+      console.log('[buybot] custom emoji was refused, using the plain squares'); continue;
+    }
     if (code === 429) { c.pause = Date.now() + ((r.parameters && r.parameters.retry_after) || 5) * 1000 + 500; c.q.unshift(msg); }
     else if (code === 403 || (code === 400 && /chat not found/i.test(r.description || ''))) { chats.delete(id); persist(id); console.log('[buybot] removed a chat that blocked the bot'); }
     else if (code === 400 && r.parameters && r.parameters.migrate_to_chat_id) {
@@ -117,7 +134,8 @@ function alertMsg(tr, rec, held) {
   try { v = isXrs ? (state.ctx.xrsInfo && state.ctx.xrsInfo()) : state.ctx.view(rec, false); } catch (e) { /* price lines are skipped */ }
   const sym = esc(m.sym || '?');
   const usd = Number(tr.usd) || 0;
-  const bars = '🟩'.repeat(Math.max(1, Math.min(20, Math.floor(usd / 10))));
+  const nb = Math.max(1, Math.min(20, Math.floor(usd / 10)));
+  const bars = LOGO_EMOJI ? ('<tg-emoji emoji-id="' + LOGO_EMOJI + '">🟩</tg-emoji>').repeat(nb) : '🟩'.repeat(nb);
   const lines = [
     '🟢 <b>' + (isXrs ? 'XRS BUY' : 'NEW BUY · $' + sym) + '</b>' + (!isXrs && m.name && m.name !== m.sym ? ' (' + esc(m.name) + ')' : ''),
     bars, '',
@@ -174,6 +192,10 @@ async function isAllowed(msg) {
 }
 const reply = (msg, text) => tg('sendMessage', { chat_id: msg.chat.id, text, parse_mode: 'HTML', disable_web_page_preview: true });
 async function handle(msg) {
+  if (msg && msg.chat && msg.chat.type === 'private' && Array.isArray(msg.entities)) {
+    const ids = msg.entities.filter((e) => e && e.type === 'custom_emoji' && e.custom_emoji_id).map((e) => e.custom_emoji_id);
+    if (ids.length) return reply(msg, 'Custom emoji id:\n<code>' + esc(ids[0]) + '</code>\n\nAdd it in Railway as BUYBOT_LOGO_EMOJI.');
+  }
   if (!msg || !msg.chat || typeof msg.text !== 'string' || msg.text.length > 400) return;
   const m = /^\/(\w+)(?:@(\w+))?(?:\s+([\s\S]*))?$/.exec(msg.text.trim());
   if (!m) return;
