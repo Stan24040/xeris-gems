@@ -483,3 +483,7 @@ a.rb{text-decoration:none}
 .dcr.tap{cursor:pointer}
 .dcr.tap:hover,.dcr.sel{background:rgba(150,110,255,.1)}
 .dcl .wpanel{margin:8px 0 4px}
+.mstat{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0;background:none;border:0}
+.mstat .ms{padding:10px 14px;border-radius:14px;background:rgba(10,22,78,.55);border:1.5px solid rgba(80,130,255,.3);display:flex;flex-direction:column;gap:4px}
+.mstat .ms span{font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--mut)}
+.mstat .ms b{margin:0;font-size:20px;color:#fff;font-weight:800}

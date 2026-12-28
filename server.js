@@ -519,6 +519,7 @@ function view(rec, newest) {
     age_h: age == null ? null : age / 3600e3,
     progress: m.progress, trades: rec.last.tc,
     trades1h: c1 ? Math.max(0, rec.last.tc - c1.tc) : null,
+    trades24: c24 ? Math.max(0, rec.last.tc - c24.tc) : null,
     created_slot: m.created_slot, vesting: m.vesting, liq: m.liq * xrsUsd,
     links: linksFor(rec),
   };
@@ -1923,7 +1924,7 @@ const server = http.createServer((req, res) => {
       const lv = listView();
       let profiles = 0; for (const [tid, r] of tokens) if (r.m && (overrides.has(tid) || socials.has(tid))) profiles++;
       const volTok = lv.reduce((n, t) => n + (Number.isFinite(t.vol24) && t.vol24 > 0 ? t.vol24 : 0), 0), volXrs = xrsPoolVol() > 0 ? xrsPoolVol() : 0;
-      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, vol24: volTok + volXrs, vol24_tokens: volTok, vol24_xrs: xrsPoolVol() != null ? volXrs : null, tokens: lv });
+      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, vol24: volTok + volXrs, vol24_tokens: volTok, txns24: lv.reduce((n, t) => n + (Number.isFinite(t.trades24) && t.trades24 > 0 ? t.trades24 : 0), 0), vol24_xrs: xrsPoolVol() != null ? volXrs : null, tokens: lv });
     }
     if (p === '/api/xrs') {
       const v = xrsView(url.searchParams.get('tf'));
@@ -1944,6 +1945,15 @@ const server = http.createServer((req, res) => {
       const wid = decodeURIComponent(parts[0] || '').toLowerCase(), wa = decodeURIComponent(parts[1] || '');
       if (!LP_ID_RE.test(wid) || !ADDR_RE.test(wa)) return sendJson(res, 400, { error: 'bad request' });
       walletView(wid, wa).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }))).catch(() => sendJson(res, 502, { error: 'Wallet data is not available right now' }));
+      return;
+    }
+    if (p.startsWith('/api/txinfo/')) {
+      // public chain data only: a quick way to read why a Xeris transaction failed
+      const sig = decodeURIComponent(p.slice(12));
+      if (!/^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(sig)) return sendJson(res, 400, { error: 'bad signature' }, true);
+      if (recent(solHits, ip, 60e3).length >= 20) return sendJson(res, 429, { error: 'Too many look-ups. Try again in a minute.' }, true);
+      solHits.get(ip).push(Date.now());
+      getJson(RPC + '/v2/tx/' + encodeURIComponent(sig), 8000).then((j) => { const str = JSON.stringify(j); sendJson(res, 200, str.length > 6000 ? { truncated: str.slice(0, 5000) } : j, true); }).catch(() => sendJson(res, 502, { error: 'Transaction not available' }, true));
       return;
     }
     if (p === '/api/sol-list') {
