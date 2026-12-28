@@ -375,7 +375,7 @@ function render() {
   const ms = $('#mstat'); ms.textContent = ''; ms.hidden = !(state.ready && (state.vol24 > 0 || state.txns24 > 0));
   if (!ms.hidden) ms.append(
     h('div', { class: 'ms', title: 'XRS/xUSDC pool: ' + (state.vol24_xrs == null ? 'not available' : fmtUsd(state.vol24_xrs)) + ' (reported by the node). Listed tokens: ' + fmtUsd(state.vol24_tokens) + ' (estimated).' }, h('span', null, '24H VOLUME'), h('b', null, fmtUsd(state.vol24))),
-    h('div', { class: 'ms', title: 'Buys and sells across the ' + state.tokens.length + ' listed tokens in the last 24 hours. XRS/xUSDC pool swaps are not counted.' }, h('span', null, '24H TRANSACTIONS'), h('b', null, Number(state.txns24 || 0).toLocaleString())));
+    h('div', { class: 'ms', title: 'Last 24 hours: ' + Number(state.txns24_tokens || 0).toLocaleString('en-US') + ' token buys and sells plus ' + Number(state.txns24_xrs || 0).toLocaleString('en-US') + ' XRS/xUSDC pool swaps.' }, h('span', null, '24H TRANSACTIONS'), h('b', null, Number(state.txns24 || 0).toLocaleString())));
   $('#upd').textContent = state.updated ? 'Updated ' + new Date(state.updated).toLocaleTimeString() : '';
 }
 
@@ -929,7 +929,7 @@ async function refresh() {
     const r = await fetch('/api/tokens');
     if (!r.ok) throw new Error();
     const j = await r.json();
-    state = { tokens: j.tokens || [], bot: j.bot || '', boost: j.boost || { packs: [], contact: '' }, profiles: j.profiles || 0, vol24: j.vol24 || 0, vol24_tokens: j.vol24_tokens || 0, txns24: j.txns24 || 0, vol24_xrs: j.vol24_xrs, xrsUsd: j.xrsUsd || 0, updated: j.updated || 0, ready: !!j.ready };
+    state = { tokens: j.tokens || [], bot: j.bot || '', boost: j.boost || { packs: [], contact: '' }, profiles: j.profiles || 0, vol24: j.vol24 || 0, vol24_tokens: j.vol24_tokens || 0, txns24: j.txns24 || 0, txns24_xrs: j.txns24_xrs || 0, txns24_tokens: j.txns24_tokens || 0, vol24_xrs: j.vol24_xrs, xrsUsd: j.xrsUsd || 0, updated: j.updated || 0, ready: !!j.ready };
     if (j.site) { $('#site').textContent = j.site; document.title = j.site; }
     render();
   } catch (e) { /* keep showing the last data */ }

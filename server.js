@@ -887,6 +887,13 @@ function actAdd(tr) {
   if (tr.side === 'buy') { b.b++; b.bv += usd; b.bw.add(tr.w); } else { b.s++; b.sv += usd; b.sw.add(tr.w); }
 }
 setInterval(() => { const c = Math.floor((Date.now() - 25 * 3600e3) / 60000); for (const m of actMem.values()) for (const k of Array.from(m.keys())) if (k < c) m.delete(k); }, 300e3).unref();
+// swaps in the XRS/xUSDC pool over the last 24 hours (counted from the same blocks as token trades)
+function xrsPoolTx24() {
+  const m = actMem.get('xrs'); if (!m) return 0;
+  const cut = Date.now() - 86400e3; let n = 0;
+  for (const [mn, b] of m) if ((mn + 1) * 60000 > cut) n += b.n;
+  return n;
+}
 function activityView(rec, usd) {
   const now = Date.now(), m = actMem.get(rec.id), wins = {};
   const defs = { '5m': 300e3, '1h': 3600e3, '6h': 6 * 3600e3, '24h': 86400e3 };
@@ -1922,8 +1929,9 @@ const server = http.createServer((req, res) => {
       statHit(req, 'list');
       const lv = listView();
       let profiles = 0; for (const [tid, r] of tokens) if (r.m && (overrides.has(tid) || socials.has(tid))) profiles++;
+      const txTok = lv.reduce((n, t) => n + (Number.isFinite(t.trades24) && t.trades24 > 0 ? t.trades24 : 0), 0);
       const volTok = lv.reduce((n, t) => n + (Number.isFinite(t.vol24) && t.vol24 > 0 ? t.vol24 : 0), 0), volXrs = xrsPoolVol() > 0 ? xrsPoolVol() : 0;
-      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, vol24: volTok + volXrs, vol24_tokens: volTok, txns24: lv.reduce((n, t) => n + (Number.isFinite(t.trades24) && t.trades24 > 0 ? t.trades24 : 0), 0), vol24_xrs: xrsPoolVol() != null ? volXrs : null, tokens: lv });
+      return sendJson(res, 200, { ready: updatedAt > 0, updated: updatedAt, site: SITE_NAME, bot: BOT_URL, xrsUsd, profiles, boost: { packs: BOOST_PACKS, contact: BOOST_CONTACT, wallet: BOOST_WALLET }, vol24: volTok + volXrs, vol24_tokens: volTok, txns24: txTok + xrsPoolTx24(), txns24_tokens: txTok, txns24_xrs: xrsPoolTx24(), vol24_xrs: xrsPoolVol() != null ? volXrs : null, tokens: lv });
     }
     if (p === '/api/xrs') {
       const v = xrsView(url.searchParams.get('tf'));
