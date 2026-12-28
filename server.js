@@ -15,6 +15,7 @@ const SNAP_MS = Number(process.env.SNAP_MS) || 5 * 60 * 1000;  // how often a hi
 const KEEP_MS = 7 * 24 * 3600 * 1000;                          // history kept for 7 days
 const XRS_POOL = process.env.XERIS_XRS_POOL || 'xrs-xusdc-mainnet-v1';
 const SITE_NAME = process.env.SITE_NAME || 'Xeris Gem Screener';
+const buybot = require('./buybot');
 const BOT_URL = process.env.BOT_URL || 'https://t.me/XerisTradingBot';
 const LP_ID_RE = /^[a-z0-9]{1,16}-[a-z0-9]{8,12}$/i;
 const PLATFORM_FEE = 0.0077; // curve platform fee, used to estimate volume from accrued fees
@@ -976,14 +977,33 @@ async function scanTrades() {
         } catch (e) { if (!pendingSlot) pendingSlot = bl.slot; }
         if (ok && addTrade(tr)) {
           saved++;
+          try { buybot.onBuy(tr); } catch (e) { /* alerts must never stop the scan */ }
           if (db) db.collection('trades').insertOne(Object.assign({ _id: tr.s, d: new Date(tr.t) }, tr)).catch(() => {});
         }
       }
     }
     tradeScan.last = pendingSlot ? pendingSlot - 1 : head;
+    buybot.arm();
     if (saved) console.log('[trades] +' + saved + ', last slot ' + tradeScan.last);
   } catch (e) { console.log('[trades] ' + e.message); }
   finally { tradeScan.busy = false; }
+}
+// what a wallet holds right now: 'xrs' = plain XRS, otherwise a token id (used by the buy alerts)
+async function walletHoldings(wallet, what) {
+  if (!ADDR_RE.test(String(wallet || '')) || !what) return null;
+  try {
+    if (what === 'xrs') {
+      const j = await getJson(RPC + '/v2/account/' + encodeURIComponent(wallet), 6000);
+      const raw = j && j.data && j.data.balance;
+      return raw != null && Number.isFinite(Number(raw)) ? Number(raw) / 1e9 : null;
+    }
+    const j = await getJson(RPC + '/token/accounts/' + encodeURIComponent(wallet), 6000);
+    const arr = Array.isArray(j) ? j : (j && (j.accounts || j.token_accounts || j.tokens || j.data)) || [];
+    for (const a of Array.isArray(arr) ? arr : []) {
+      if (a && (a.token_id || a.mint || a.token || a.id) === what) { const b = a.balance != null ? a.balance : a.amount; return Number.isFinite(Number(b)) ? Number(b) / Math.pow(10, a.decimals || 9) : null; }
+    }
+    return 0;
+  } catch (e) { return null; }
 }
 const walletBalCache = new Map(); // token id -> { t, map(address -> raw balance) }
 async function walletView(id, addr) {
@@ -2023,6 +2043,7 @@ process.on('unhandledRejection', (e) => console.log('[unhandled] ' + (e && e.mes
 (async () => {
   server.listen(PORT, () => console.log('[server] listening on ' + PORT));
   await initDb();
+  buybot.init({ tokens, view, getDb: () => db, LP_ID_RE, botUrl: BOT_URL, holdings: walletHoldings, xrsInfo: () => { const x = xrsView('5m'); return x ? { price_usd: x.price_usd, mcap: x.mcap, chg24h: x.chg24h } : null; } }).catch((e) => console.log('[buybot] ' + e.message));
   await statsLoad();
   await boostVoteLoad();
   loop();
