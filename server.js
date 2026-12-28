@@ -177,7 +177,6 @@ async function updateXrsNode() {
   try {
     const j = await getJson(RPC + '/v2/pools?limit=50', 8000);
     const p = ((j && j.pools) || []).find((x) => x && x.pool_id === XRS_POOL);
-    if (p) { const raw = {}; for (const k of Object.keys(p).slice(0, 40)) { const v = p[k]; raw[k] = (typeof v === 'number' || typeof v === 'boolean' || v == null) ? v : String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 120); } xrsNode.poolRaw = raw; }
     if (p && Number.isFinite(Number(p.volume_24h))) xrsNode.pool = { vol24: Number(p.volume_24h), tvl: Number(p.total_value_locked) };
   } catch (e) { /* keep the last values */ }
 }
@@ -1914,7 +1913,7 @@ const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
 
   if (p === '/' || p === '/index.html') statHit(req, 'page');
-  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods, tx_types: txTypes, tx_samples: txSample, dev_links: Array.from(devLinks.values()).reduce((n, m) => n + m.size, 0), sol_rpc: SOL_RPC_OK ? 'custom' : SOL_RPC_ENV ? 'invalid (must start with https://)' : 'public', sol_rpc_err: solRpcErr, sol_tracked: solTrack.size, xrs_pool: xrsNode.poolRaw || null });
+  if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods, tx_types: txTypes, tx_samples: txSample, dev_links: Array.from(devLinks.values()).reduce((n, m) => n + m.size, 0), sol_rpc: SOL_RPC_OK ? 'custom' : SOL_RPC_ENV ? 'invalid (must start with https://)' : 'public', sol_rpc_err: solRpcErr, sol_tracked: solTrack.size, });
 
   if (p.startsWith('/api/')) {
     const ip = ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?';
@@ -1945,15 +1944,6 @@ const server = http.createServer((req, res) => {
       const wid = decodeURIComponent(parts[0] || '').toLowerCase(), wa = decodeURIComponent(parts[1] || '');
       if (!LP_ID_RE.test(wid) || !ADDR_RE.test(wa)) return sendJson(res, 400, { error: 'bad request' });
       walletView(wid, wa).then((d) => (d ? sendJson(res, 200, d, true) : sendJson(res, 404, { error: 'not found' }))).catch(() => sendJson(res, 502, { error: 'Wallet data is not available right now' }));
-      return;
-    }
-    if (p.startsWith('/api/txinfo/')) {
-      // public chain data only: a quick way to read why a Xeris transaction failed
-      const sig = decodeURIComponent(p.slice(12));
-      if (!/^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(sig)) return sendJson(res, 400, { error: 'bad signature' }, true);
-      if (recent(solHits, ip, 60e3).length >= 20) return sendJson(res, 429, { error: 'Too many look-ups. Try again in a minute.' }, true);
-      solHits.get(ip).push(Date.now());
-      getJson(RPC + '/v2/tx/' + encodeURIComponent(sig), 8000).then((j) => { const str = JSON.stringify(j); sendJson(res, 200, str.length > 6000 ? { truncated: str.slice(0, 5000) } : j, true); }).catch(() => sendJson(res, 502, { error: 'Transaction not available' }, true));
       return;
     }
     if (p === '/api/sol-list') {
