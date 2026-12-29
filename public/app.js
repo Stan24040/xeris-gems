@@ -931,6 +931,12 @@ async function openXrs() {
   sheet.appendChild(h('div', { class: 'big' }, '$' + (t.price_usd >= 1 ? t.price_usd.toFixed(2) : t.price_usd.toPrecision(4))));
   sheet.appendChild(h('div', { class: pctClass(t.chg24h != null ? t.chg24h : t.chg6h) }, (t.chg24h != null ? '24h ' + fmtPct(t.chg24h) : t.chg6h != null ? '6h ' + fmtPct(t.chg6h) : 'Price change appears as history builds')));
   sheet.appendChild(chartBox('/api/xrs', t.candles, t.mc_candles || [], t.tf || '5m', t.since, !!(t.mc_candles && t.mc_candles.length), false, true));
+  if (state.bot && /^https:\/\//.test(state.bot)) {
+    const base = String(state.bot).replace(/\/+$/, '');
+    sheet.appendChild(h('div', { class: 'tpanel' },
+      h('div', { class: 'ttabs' }, h('a', { class: 'btn tgo', target: '_blank', rel: 'noopener noreferrer', href: base + '?start=xb' }, 'Buy XRS with xUSDC'), h('a', { class: 'btn tgo', target: '_blank', rel: 'noopener noreferrer', href: base + '?start=xs' }, 'Sell XRS for xUSDC')),
+      h('div', { class: 'note' }, 'Opens GemBot on the XRS/xUSDC pool. You pick the amount and confirm there, and the quote is shown first.')));
+  }
   const ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
   const boxes = [];
   if (t.mcap) boxes.push(box('MARKET CAP', fmtUsd(t.mcap)));
