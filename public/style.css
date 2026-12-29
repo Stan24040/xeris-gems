@@ -487,3 +487,15 @@ a.rb{text-decoration:none}
 .mstat .ms{padding:10px 14px;border-radius:14px;background:rgba(10,22,78,.55);border:1.5px solid rgba(80,130,255,.3);display:flex;flex-direction:column;gap:4px}
 .mstat .ms span{font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--mut)}
 .mstat .ms b{margin:0;font-size:20px;color:#fff;font-weight:800}
+
+.tpanel{margin:14px 0 6px;padding:14px;border-radius:16px;border:1px solid var(--line);background:var(--pbg,var(--panel))}
+.ttabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}
+.ttabs button{border:1px solid var(--line);background:transparent;color:var(--mut);font-weight:800;font-size:14px;padding:10px;border-radius:12px;cursor:pointer}
+.ttabs button.on{color:#fff;background:linear-gradient(180deg,#4d84ff,#2f63e8);border-color:transparent}
+.tchips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.tchips button{border:1px solid var(--line);background:transparent;color:var(--txt);font-weight:700;font-size:13px;padding:9px 2px;border-radius:10px;cursor:pointer}
+.tchips button.on{border-color:var(--acc);color:#fff;background:rgba(91,130,255,.22)}
+.tin{width:100%;box-sizing:border-box;margin-top:8px;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(0,0,0,.25);color:var(--txt);font-size:15px}
+.test{min-height:18px;margin:10px 2px 8px;font-size:12.5px;color:var(--mut)}
+.tgo{display:block;text-align:center;width:100%;box-sizing:border-box}
+.tgo.off{opacity:.45;pointer-events:none}

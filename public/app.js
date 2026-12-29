@@ -629,6 +629,7 @@ async function openDetail(id) {
   const copy = h('button', { class: 'btn ghost', type: 'button' }, 'Copy');
   copy.addEventListener('click', () => { try { navigator.clipboard.writeText(t.id); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Select manually'; } });
   sheet.appendChild(h('div', { class: 'ca' }, h('code', null, t.id), copy));
+  const tb = tradeBox(t); if (tb) sheet.appendChild(tb);
   if (state.bot && /^https:\/\//.test(state.bot)) {
     sheet.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn', href: state.bot, target: '_blank', rel: 'noopener noreferrer' }, 'Open trading bot')));
     sheet.appendChild(h('div', { class: 'desc' }, 'In the bot, paste the contract address above to trade this token.'));
@@ -638,6 +639,55 @@ async function openDetail(id) {
   sheet.appendChild(boostBox(t));
   sheet.appendChild(sentimentBox(t.id));
   m.textContent = ''; m.appendChild(sheet);
+}
+
+// ── Trade panel: pick buy or sell and an amount, then open GemBot straight on that trade ──
+function tradeBox(t) {
+  if (!t || !/^[a-z0-9]{1,16}-[a-z0-9]{8,12}$/i.test(String(t.id)) || !state.bot || !/^https:\/\//.test(state.bot)) return null;
+  let side = 'buy', amt = '100', pct = 50;
+  const BUY = ['10', '100', '500', '1000'], SELL = [25, 50, 75, 100];
+  const wrap = h('div', { class: 'tpanel' });
+  const bBuy = h('button', { type: 'button', class: 'on' }, 'Buy'), bSell = h('button', { type: 'button' }, 'Sell');
+  const chipsEl = h('div', { class: 'tchips' });
+  const inp = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', class: 'tin', placeholder: 'Custom amount in XRS', maxlength: '12' });
+  const est = h('div', { class: 'test' });
+  const go = h('a', { class: 'btn tgo', target: '_blank', rel: 'noopener noreferrer', href: '#' });
+  const okAmt = () => /^\d{1,7}(\.\d{1,4})?$/.test(amt) && Number(amt) >= 0.1 && Number(amt) <= 1000000;
+  function render() {
+    bBuy.className = side === 'buy' ? 'on' : ''; bSell.className = side === 'sell' ? 'on' : '';
+    chipsEl.textContent = '';
+    const list = side === 'buy' ? BUY : SELL;
+    list.forEach((v) => {
+      const on = side === 'buy' ? amt === v : pct === v;
+      const c = h('button', { type: 'button', class: on ? 'on' : '' }, side === 'buy' ? v + ' XRS' : v + '%');
+      c.addEventListener('click', () => { if (side === 'buy') { amt = v; inp.value = ''; } else pct = v; render(); });
+      chipsEl.appendChild(c);
+    });
+    inp.style.display = side === 'buy' ? '' : 'none';
+    const base = String(state.bot).replace(/\/+$/, ''), id = String(t.id).toLowerCase();
+    if (side === 'buy') {
+      const ok = okAmt();
+      const n = Number(amt), px = Number(t.price_xrs);
+      est.textContent = ok && px > 0 ? 'You get about ' + Math.round(n * 0.97 / px).toLocaleString('en-US') + ' ' + t.sym + ' (estimate at the current price)' : (ok ? '' : 'Enter an amount from 0.1 to 1,000,000 XRS');
+      go.textContent = ok ? 'Buy ' + amt + ' XRS in GemBot' : 'Enter an amount';
+      go.setAttribute('href', ok ? base + '?start=b_' + id + '_' + amt : '#');
+      go.className = 'btn tgo' + (ok ? '' : ' off');
+    } else {
+      est.textContent = 'Sells the share of your ' + t.sym + ' you pick';
+      go.textContent = 'Sell ' + pct + '% in GemBot';
+      go.setAttribute('href', base + '?start=s_' + id + '_' + pct);
+      go.className = 'btn tgo';
+    }
+  }
+  bBuy.addEventListener('click', () => { side = 'buy'; render(); });
+  bSell.addEventListener('click', () => { side = 'sell'; render(); });
+  inp.addEventListener('input', () => { amt = inp.value.trim().replace(',', '.'); render(); });
+  go.addEventListener('click', (e) => { if (go.className.indexOf('off') >= 0) e.preventDefault(); });
+  wrap.appendChild(h('div', { class: 'ttabs' }, bBuy, bSell));
+  wrap.appendChild(chipsEl); wrap.appendChild(inp); wrap.appendChild(est); wrap.appendChild(go);
+  wrap.appendChild(h('div', { class: 'note' }, 'This opens GemBot on this trade. You confirm with your PIN there. The exact quote is shown before you confirm.'));
+  render();
+  return wrap;
 }
 
 // ── Activity panel: 5M / 1H / 6H / 24H txns, volume, buyers and sellers ─────
