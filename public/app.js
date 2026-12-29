@@ -685,7 +685,7 @@ function tradeBox(t) {
   go.addEventListener('click', (e) => { if (go.className.indexOf('off') >= 0) e.preventDefault(); });
   wrap.appendChild(h('div', { class: 'ttabs' }, bBuy, bSell));
   wrap.appendChild(chipsEl); wrap.appendChild(inp); wrap.appendChild(est); wrap.appendChild(go);
-  wrap.appendChild(h('div', { class: 'note' }, 'This opens GemBot on this trade. You confirm with your PIN there. The exact quote is shown before you confirm.'));
+  wrap.appendChild(h('div', { class: 'note' }, 'This opens GemBot on this trade. You confirm there, and the exact quote is shown before you do.'));
   render();
   return wrap;
 }
