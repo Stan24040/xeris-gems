@@ -653,7 +653,8 @@ function xpBox(t) {
     h('div', { class: 'xptitle' }, '🎯 XePoly: bet on ' + (t.sym || 'this token')),
     h('div', { class: 'xpsub' }, 'Will the price be higher or lower? Another player takes the other side and the winner takes the pot.'),
     h('div', { class: 'ttabs' }, mk('u', 'Bet UP 📈', ' xpup'), mk('d', 'Bet DOWN 📉', ' xpdown')),
-    h('div', { class: 'note' }, 'Opens GemBot. You pick the window (1h, 4h or 24h), the stake in XRS or $GEMS, and confirm there. The start and end price come from GEMDEX. Peer-to-peer: a small fee comes off the winner payout. Bet only what you can afford to lose. Not financial advice.'));
+    h('a', { class: 'btn tgo xp xpmk', target: '_blank', rel: 'noopener noreferrer', href: base + '?start=xm_' + t.id }, '🎯 Target price markets · live odds'),
+    h('div', { class: 'note' }, 'Opens GemBot. Bet UP or DOWN against another player, or bet YES or NO on a target price with live pool odds. You pick the window (1h, 4h or 24h) and the stake in XRS or $GEMS, and confirm there. Prices come from GEMDEX. A small fee comes off the winnings. Bet only what you can afford to lose. Not financial advice.'));
 }
 function tradeBox(t) {
   if (!t || !/^[a-z0-9]{1,16}-[a-z0-9]{8,12}$/i.test(String(t.id)) || !state.bot || !/^https:\/\//.test(state.bot)) return null;

@@ -506,3 +506,4 @@ a.rb{text-decoration:none}
 .ttabs a.xp{display:block;text-align:center;text-decoration:none;font-weight:800;padding:12px;border-radius:12px;color:#fff}
 .ttabs a.xpup{background:linear-gradient(180deg,#22c58b,#169a6b)}
 .ttabs a.xpdown{background:linear-gradient(180deg,#f0566b,#c73a50)}
+.ttabs+a.xpmk{display:block;text-align:center;text-decoration:none;font-weight:800;padding:12px;border-radius:12px;color:#fff;margin:-4px 0 12px;background:linear-gradient(180deg,#4d84ff,#2f63e8)}
