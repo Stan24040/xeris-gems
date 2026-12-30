@@ -499,3 +499,10 @@ a.rb{text-decoration:none}
 .test{min-height:18px;margin:10px 2px 8px;font-size:12.5px;color:var(--mut)}
 .tgo{display:block;text-align:center;width:100%;box-sizing:border-box}
 .tgo.off{opacity:.45;pointer-events:none}
+
+.xpbox{border-color:rgba(255,170,60,.35)}
+.xptitle{font-weight:900;font-size:16px;margin-bottom:4px}
+.xpsub{color:var(--mut);font-size:13px;margin-bottom:12px;line-height:1.4}
+.ttabs a.xp{display:block;text-align:center;text-decoration:none;font-weight:800;padding:12px;border-radius:12px;color:#fff}
+.ttabs a.xpup{background:linear-gradient(180deg,#22c58b,#169a6b)}
+.ttabs a.xpdown{background:linear-gradient(180deg,#f0566b,#c73a50)}

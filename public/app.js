@@ -630,6 +630,7 @@ async function openDetail(id) {
   copy.addEventListener('click', () => { try { navigator.clipboard.writeText(t.id); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Select manually'; } });
   sheet.appendChild(h('div', { class: 'ca' }, h('code', null, t.id), copy));
   const tb = tradeBox(t); if (tb) sheet.appendChild(tb);
+  const xb = xpBox(t); if (xb) sheet.appendChild(xb);
   if (state.bot && /^https:\/\//.test(state.bot)) {
     sheet.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn', href: state.bot, target: '_blank', rel: 'noopener noreferrer' }, 'Open trading bot')));
     sheet.appendChild(h('div', { class: 'desc' }, 'In the bot, paste the contract address above to trade this token.'));
@@ -642,6 +643,18 @@ async function openDetail(id) {
 }
 
 // ── Trade panel: pick buy or sell and an amount, then open GemBot straight on that trade ──
+// XePoly: bet UP or DOWN on this token against another player. The bet itself is placed in the Telegram bot.
+function xpBox(t) {
+  if (!t || !/^[a-z0-9]{1,16}-[a-z0-9]{8,12}$/i.test(String(t.id)) || !state.bot || !/^https:\/\//.test(state.bot)) return null;
+  if (!(Number(t.liq) >= 300) || !(Number(t.price_xrs) > 0)) return null; // thin tokens are not offered (their price is too easy to push)
+  const base = String(state.bot).replace(/\/+$/, '');
+  const mk = (d, label, cls) => h('a', { class: 'btn tgo xp' + cls, target: '_blank', rel: 'noopener noreferrer', href: base + '?start=xp_' + t.id + '_' + d }, label);
+  return h('div', { class: 'tpanel xpbox' },
+    h('div', { class: 'xptitle' }, '🎯 XePoly: bet on ' + (t.sym || 'this token')),
+    h('div', { class: 'xpsub' }, 'Will the price be higher or lower? Another player takes the other side and the winner takes the pot.'),
+    h('div', { class: 'ttabs' }, mk('u', 'Bet UP 📈', ' xpup'), mk('d', 'Bet DOWN 📉', ' xpdown')),
+    h('div', { class: 'note' }, 'Opens GemBot. You pick the window (1h, 4h or 24h), the stake in XRS or $GEMS, and confirm there. The start and end price come from GEMDEX. Peer-to-peer: a small fee comes off the winner payout. Bet only what you can afford to lose. Not financial advice.'));
+}
 function tradeBox(t) {
   if (!t || !/^[a-z0-9]{1,16}-[a-z0-9]{8,12}$/i.test(String(t.id)) || !state.bot || !/^https:\/\//.test(state.bot)) return null;
   let side = 'buy', amt = '100', pct = 50;
