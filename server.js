@@ -1231,6 +1231,35 @@ function recent(map, ip, windowMs) {
 }
 setInterval(() => { for (const m of [submitHits, adminFails]) for (const [k, a] of m) if (!a.some((t) => Date.now() - t < 3600e3)) m.delete(k); }, 600e3).unref();
 
+// Builds the XRS holder snapshot CSV from every wallet the screener has seen.
+async function xrsSnapshotCsv() {
+  const t0 = Date.now();
+  const wx = new Map();
+  try { const f = await fetchHolders('xrs_native'); for (const x of f.rows) wx.set(x.a, x.raw); } catch (e) { /* wXRS list unavailable */ }
+  const addrs = new Set(knownAddrs()); for (const a of wx.keys()) addrs.add(a);
+  for (const a of nativeBal.keys()) addrs.add(a);
+  const list = Array.from(addrs), bal = new Map();
+  let i = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (i < list.length) {
+      const a = list[i++];
+      for (let k = 0; k < 2; k++) {
+        try { const j = await getJson(RPC + '/v2/account/' + encodeURIComponent(a), 8000); bal.set(a, num(j && j.data && j.data.balance)); nativeBal.set(a, { raw: bal.get(a), t: Date.now() }); break; } catch (e) { /* retry once */ }
+      }
+    }
+  }));
+  const company = new Map((xrsNode.company || []).map((c) => [c.address, c.role]));
+  const rows = list.map((a) => ({ a, n: bal.has(a) ? bal.get(a) : null, w: wx.get(a) || 0 })).filter((r) => (r.n || 0) > 0 || r.w > 0);
+  rows.sort((p1, q1) => ((q1.n || 0) + q1.w) - ((p1.n || 0) + p1.w));
+  const miss = list.filter((a) => !bal.has(a)).length;
+  const f9 = (x) => (x / 1e9).toFixed(9);
+  let csv = '# XRS holder snapshot ' + new Date().toISOString() + ' | ' + rows.length + ' wallets with a balance, ' + list.length + ' wallets checked, ' + miss + ' could not be read | node reports ' + (xrsNode.accounts || '?') + ' accounts | only wallets this screener has seen are included\n';
+  csv += 'rank,address,xrs,wxrs,total,note\n';
+  rows.forEach((r, k) => { csv += (k + 1) + ',' + r.a + ',' + (r.n == null ? '' : f9(r.n)) + ',' + f9(r.w) + ',' + f9((r.n || 0) + r.w) + ',' + String(company.get(r.a) || '').replace(/[",\n]/g, ' ') + '\n'; });
+  console.log('[snapshot] xrs holders', rows.length, 'of', list.length, 'checked in', Date.now() - t0, 'ms');
+  return csv;
+}
+
 function isAdmin(req) {
   if (!ADMIN_KEY) return false;
   const given = String(req.headers['x-admin-key'] || '');
@@ -1306,6 +1335,16 @@ function handlePost(req, res, p) {
     });
   }
 
+  // read-only snapshot for the trading bot, with its own key (SNAPSHOT_KEY), so the bot never holds the admin key
+  if (p === '/api/snapshot/xrs-holders') {
+    const SK = process.env.SNAPSHOT_KEY || '';
+    if (!SK) return sendJson(res, 404, { error: 'not found' }, true);
+    if (recent(adminFails, ip, 600e3).length >= 10) return sendJson(res, 429, { error: 'Too many attempts' }, true);
+    const ha = crypto.createHash('sha256').update(String(req.headers['x-snapshot-key'] || '')).digest(), hb = crypto.createHash('sha256').update(SK).digest();
+    if (!crypto.timingSafeEqual(ha, hb)) { adminFails.get(ip).push(Date.now()); return sendJson(res, 401, { error: 'Wrong key' }, true); }
+    xrsSnapshotCsv().then((csv) => { res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'no-store' }); res.end(csv); }).catch((e) => sendJson(res, 502, { error: 'snapshot failed' }, true));
+    return;
+  }
   // admin routes
   if (!ADMIN_KEY) return sendJson(res, 404, { error: 'not found' }, true);
   if (recent(adminFails, ip, 600e3).length >= 10) return sendJson(res, 429, { error: 'Too many attempts' }, true);
@@ -1340,6 +1379,13 @@ function handlePost(req, res, p) {
     });
   }
   if (p === '/api/admin/stats') return sendJson(res, 200, statsView(), true);
+  if (p === '/api/admin/xrs-holders') {
+    xrsSnapshotCsv().then((csv) => {
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="xrs-holders-' + new Date().toISOString().slice(0, 10) + '.csv"', 'cache-control': 'no-store' });
+      res.end(csv);
+    }).catch((e) => sendJson(res, 502, { error: 'snapshot failed: ' + e.message }, true));
+    return;
+  }
   if (p === '/api/admin/upload') {
     return readJson(req, res, 900 * 1024, (b) => {
       const id = String(b.id || '').toLowerCase();
@@ -1938,7 +1984,7 @@ const server = http.createServer((req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end(); }
   const p = url.pathname;
-  if (req.method === 'POST' && (p === '/api/socials/submit' || p === '/api/vote' || p.startsWith('/api/admin/'))) return handlePost(req, res, p);
+  if (req.method === 'POST' && (p === '/api/socials/submit' || p === '/api/vote' || p.startsWith('/api/admin/') || p === '/api/snapshot/xrs-holders')) return handlePost(req, res, p);
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, SEC); return res.end(); }
 
   if (p === '/' || p === '/index.html') statHit(req, 'page');
