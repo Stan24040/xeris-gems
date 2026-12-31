@@ -1200,7 +1200,8 @@ function sendJson(res, code, obj, noStore) {
 }
 
 
-function getIp(req) { return ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?'; }
+// SECURITY: the client can send its own X-Forwarded-For, so the FIRST entry can be forged. The proxy in front of us appends the real address LAST.
+function getIp(req) { const xs = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean); return (xs.length ? xs[xs.length - 1] : '') .slice(0, 64) || req.socket.remoteAddress || '?'; }
 
 function readJson(req, res, max, cb) {
   let n = 0, done = false;
@@ -1430,8 +1431,8 @@ function handlePost(req, res, p) {
   }
   // admin routes
   if (!ADMIN_KEY) return sendJson(res, 404, { error: 'not found' }, true);
-  if (recent(adminFails, ip, 600e3).length >= 10) return sendJson(res, 429, { error: 'Too many attempts' }, true);
-  if (!isAdmin(req)) { adminFails.get(ip).push(Date.now()); return sendJson(res, 401, { error: 'Wrong key' }, true); }
+  if (recent(adminFails, ip, 600e3).length >= 10 || recent(adminFails, '*all', 600e3).length >= 60) return sendJson(res, 429, { error: 'Too many attempts' }, true);
+  if (!isAdmin(req)) { adminFails.get(ip).push(Date.now()); adminFails.get('*all').push(Date.now()); return sendJson(res, 401, { error: 'Wrong key' }, true); }
 
   if (p === '/api/admin/list') {
     return readJson(req, res, 512, () => {
@@ -2108,6 +2109,14 @@ async function solList(kind) {
 setInterval(() => { const now = Date.now(); for (const [k, a] of solHits) { const keep = a.filter((t) => now - t < 60e3); if (keep.length) solHits.set(k, keep); else solHits.delete(k); } }, 120e3).unref();
 
 const server = http.createServer((req, res) => {
+  // SECURITY: a malformed request (for example a bad %-escape in decodeURIComponent) must never take the whole site down
+  try { handleRequest(req, res); } catch (e) {
+    console.log('[request error] ' + (e && e.message));
+    try { if (!res.headersSent) { res.writeHead(400, SEC); } res.end(); } catch (e2) {}
+  }
+});
+server.requestTimeout = 30000; server.headersTimeout = 15000; server.keepAliveTimeout = 5000; server.maxHeadersCount = 60;
+function handleRequest(req, res) {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end(); }
   const p = url.pathname;
@@ -2118,7 +2127,7 @@ const server = http.createServer((req, res) => {
   if (p === '/healthz') return sendJson(res, 200, { ok: true, tokens: tokens.size, updated: updatedAt, trades: tradeSigs.size, trade_scan_slot: tradeScan.last, trade_methods: tradeMethods, tx_types: txTypes, tx_samples: txSample, dev_links: Array.from(devLinks.values()).reduce((n, m) => n + m.size, 0), sol_rpc: SOL_RPC_OK ? 'custom' : SOL_RPC_ENV ? 'invalid (must start with https://)' : 'public', sol_rpc_err: solRpcErr, sol_tracked: solTrack.size, });
 
   if (p.startsWith('/api/')) {
-    const ip = ((req.headers['x-forwarded-for'] || '').split(',')[0] || '').trim() || req.socket.remoteAddress || '?';
+    const ip = getIp(req);
     if (limited(ip)) return sendJson(res, 429, { error: 'rate limited' });
     if (p === '/api/tokens') {
       statHit(req, 'list');
@@ -2215,9 +2224,10 @@ const server = http.createServer((req, res) => {
   }
   res.writeHead(404, SEC);
   res.end('Not found');
-});
+}
 
 process.on('SIGTERM', () => { try { statsSave(); votesSave(); } catch (e) {} setTimeout(() => process.exit(0), 800); });
+process.on('uncaughtException', (e) => console.log('[uncaught] ' + (e && e.message)));
 process.on('unhandledRejection', (e) => console.log('[unhandled] ' + (e && e.message)));
 
 (async () => {
