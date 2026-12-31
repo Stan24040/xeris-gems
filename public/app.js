@@ -645,8 +645,8 @@ async function openDetail(id) {
 // ── Trade panel: pick buy or sell and an amount, then open GemBot straight on that trade ──
 // XePoly: bet UP or DOWN on this token against another player. The bet itself is placed in the Telegram bot.
 function xpBox(t) {
-  if (!t || !/^[a-z0-9]{1,16}-[a-z0-9]{8,12}$/i.test(String(t.id)) || !state.bot || !/^https:\/\//.test(state.bot)) return null;
-  if (!(Number(t.liq) >= 300) || !(Number(t.price_xrs) > 0)) return null; // thin tokens are not offered (their price is too easy to push)
+  if (!t || !/^(xrs|[a-z0-9]{1,16}-[a-z0-9]{8,12})$/i.test(String(t.id)) || !state.bot || !/^https:\/\//.test(state.bot)) return null;
+  if (!(Number(t.liq) >= 10000) || !(Number(t.price_xrs) > 0)) return null; // thin tokens are not offered (their price is too easy to push)
   const base = String(state.bot).replace(/\/+$/, '');
   const mk = (d, label, cls) => h('a', { class: 'btn tgo xp' + cls, target: '_blank', rel: 'noopener noreferrer', href: base + '?start=xp_' + t.id + '_' + d }, label);
   return h('div', { class: 'tpanel xpbox' },
@@ -951,6 +951,7 @@ async function openXrs() {
       h('div', { class: 'ttabs' }, h('a', { class: 'btn tgo', target: '_blank', rel: 'noopener noreferrer', href: base + '?start=xb' }, 'Buy XRS with xUSDC'), h('a', { class: 'btn tgo', target: '_blank', rel: 'noopener noreferrer', href: base + '?start=xs' }, 'Sell XRS for xUSDC')),
       h('div', { class: 'note' }, 'Opens GemBot on the XRS/xUSDC pool. You pick the amount and confirm there, and the quote is shown first.')));
   }
+  const xpx = xpBox({ id: 'xrs', sym: 'XRS', liq: t.liq, price_xrs: 1 }); if (xpx) sheet.appendChild(xpx);
   const ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
   const boxes = [];
   if (t.mcap) boxes.push(box('MARKET CAP', fmtUsd(t.mcap)));
