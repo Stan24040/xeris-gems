@@ -630,7 +630,6 @@ async function openDetail(id) {
   copy.addEventListener('click', () => { try { navigator.clipboard.writeText(t.id); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Select manually'; } });
   sheet.appendChild(h('div', { class: 'ca' }, h('code', null, t.id), copy));
   const tb = tradeBox(t); if (tb) sheet.appendChild(tb);
-  const xb = xpBox(t); if (xb) sheet.appendChild(xb);
   if (state.bot && /^https:\/\//.test(state.bot)) {
     sheet.appendChild(h('div', { class: 'actions' }, h('a', { class: 'btn', href: state.bot, target: '_blank', rel: 'noopener noreferrer' }, 'Open trading bot')));
     sheet.appendChild(h('div', { class: 'desc' }, 'In the bot, paste the contract address above to trade this token.'));
@@ -638,6 +637,7 @@ async function openDetail(id) {
   }
   sheet.appendChild(socialForm(t));
   sheet.appendChild(boostBox(t));
+  const xb = xpBox(t); if (xb) sheet.appendChild(xb);
   sheet.appendChild(sentimentBox(t.id));
   m.textContent = ''; m.appendChild(sheet);
 }
@@ -951,7 +951,6 @@ async function openXrs() {
       h('div', { class: 'ttabs' }, h('a', { class: 'btn tgo', target: '_blank', rel: 'noopener noreferrer', href: base + '?start=xb' }, 'Buy XRS with xUSDC'), h('a', { class: 'btn tgo', target: '_blank', rel: 'noopener noreferrer', href: base + '?start=xs' }, 'Sell XRS for xUSDC')),
       h('div', { class: 'note' }, 'Opens GemBot on the XRS/xUSDC pool. You pick the amount and confirm there, and the quote is shown first.')));
   }
-  const xpx = xpBox({ id: 'xrs', sym: 'XRS', liq: t.liq, price_xrs: 1 }); if (xpx) sheet.appendChild(xpx);
   const ago = (ms) => (ms ? fmtAge(Math.max(0, Date.now() - ms) / 3600e3) + ' ago' : '—');
   const boxes = [];
   if (t.mcap) boxes.push(box('MARKET CAP', fmtUsd(t.mcap)));
@@ -988,6 +987,7 @@ async function openXrs() {
   else bits.push('Supply and market cap are not shown because the node does not report the XRS supply.');
   if (t.since) bits.push('ATH is the highest price this screener has recorded (since ' + new Date(t.since).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ').');
   sheet.appendChild(h('div', { class: 'desc' }, bits.join(' ')));
+  const xpx = xpBox({ id: 'xrs', sym: 'XRS', liq: t.liq, price_xrs: 1 }); if (xpx) sheet.appendChild(xpx);
   sheet.appendChild(sentimentBox('xrs'));
   m.textContent = ''; m.appendChild(sheet);
 }
