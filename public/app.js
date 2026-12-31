@@ -201,6 +201,30 @@ function starBtn(id) {
 }
 function fmtLeft(ms) { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'; }
 
+// Player comments: only people with a bet on the token can write one, and they do it in GemBot
+function commentsBox(id) {
+  const wrap = h('div', { class: 'cmbox' }), list = h('div', { class: 'cmlist' });
+  const bot = state.bot && /^https:\/\//.test(state.bot) ? String(state.bot).replace(/\/+$/, '') : '';
+  const paint = (items) => {
+    list.textContent = '';
+    if (!items.length) { list.appendChild(h('div', { class: 'note' }, 'No comments yet. Players who bet on this token can write the first one.')); return; }
+    items.forEach((c) => {
+      const rep = h('button', { type: 'button', class: 'cmrep', title: 'Report this comment', 'aria-label': 'Report this comment' }, '⚑');
+      rep.addEventListener('click', async () => {
+        rep.disabled = true;
+        try { await fetch('/api/comments/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id }) }); rep.textContent = 'Reported'; } catch (e) { rep.disabled = false; }
+      });
+      list.appendChild(h('div', { class: 'cm' },
+        h('div', { class: 'cmh' }, h('b', null, c.name), c.side ? h('span', { class: 'cmside ' + (c.side === 'UP' || c.side === 'YES' ? 'up' : 'dn') }, c.side) : null, h('span', { class: 'cmt' }, fmtAge(Math.max(0, Date.now() - c.t) / 3600e3) + ' ago'), rep),
+        h('div', { class: 'cmx' }, c.text)));
+    });
+  };
+  fetch('/api/comments/' + encodeURIComponent(id)).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) paint(j.comments || []); }).catch(() => {});
+  wrap.append(h('div', { class: 'sl' }, 'Player comments'), list);
+  if (bot) wrap.appendChild(h('a', { class: 'btn cmgo', target: '_blank', rel: 'noopener noreferrer', href: bot + '?start=xc_' + id }, '💬 Comment in GemBot'));
+  wrap.appendChild(h('div', { class: 'note' }, 'Only players with a bet on this token can comment. Comments from players are not advice and are not checked by GEMDEX. Tap ⚑ to report one.'));
+  return wrap;
+}
 function sentimentBox(id) {
   const wrap = h('div', { class: 'sent' }), rowEl = h('div', { class: 'react' }), msg = h('div', { class: 'note' });
   const defs = [['rocket', '🚀', 'To the moon'], ['fire', '🔥', 'Bullish'], ['poop', '💩', 'Bad'], ['flag', '🚩', 'Red flag']];
@@ -639,6 +663,7 @@ async function openDetail(id) {
   sheet.appendChild(boostBox(t));
   const xb = xpBox(t); if (xb) sheet.appendChild(xb);
   sheet.appendChild(sentimentBox(t.id));
+  sheet.appendChild(commentsBox(t.id));
   m.textContent = ''; m.appendChild(sheet);
 }
 
@@ -989,6 +1014,7 @@ async function openXrs() {
   sheet.appendChild(h('div', { class: 'desc' }, bits.join(' ')));
   const xpx = xpBox({ id: 'xrs', sym: 'XRS', liq: t.liq, price_xrs: 1 }); if (xpx) sheet.appendChild(xpx);
   sheet.appendChild(sentimentBox('xrs'));
+  sheet.appendChild(commentsBox('xrs'));
   m.textContent = ''; m.appendChild(sheet);
 }
 function closeBtn() { return h('button', { class: 'x', type: 'button', 'aria-label': 'Close', on: { click: closeDetail } }, '×'); }

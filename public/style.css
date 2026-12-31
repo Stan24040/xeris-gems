@@ -507,3 +507,17 @@ a.rb{text-decoration:none}
 .ttabs a.xpup{background:linear-gradient(180deg,#22c58b,#169a6b)}
 .ttabs a.xpdown{background:linear-gradient(180deg,#f0566b,#c73a50)}
 .ttabs+a.xpmk{display:block;text-align:center;text-decoration:none;font-weight:800;padding:12px;border-radius:12px;color:#fff;margin:-4px 0 12px;background:linear-gradient(180deg,#4d84ff,#2f63e8)}
+
+.cmbox{margin-top:18px}
+.cmlist{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.cm{border:1px solid rgba(120,150,255,.22);background:rgba(20,30,80,.35);border-radius:12px;padding:10px 12px}
+.cmh{display:flex;align-items:center;gap:8px;font-size:13px;color:#b9c8f5}
+.cmh b{color:#e3eaff}
+.cmside{font-size:11px;font-weight:800;padding:2px 7px;border-radius:99px}
+.cmside.up{background:rgba(34,197,139,.2);color:#4fe0a8}
+.cmside.dn{background:rgba(240,86,107,.2);color:#ff8a9a}
+.cmt{margin-left:auto;color:#7f93c9;font-size:12px}
+.cmrep{background:none;border:0;color:#7f93c9;cursor:pointer;font-size:13px;padding:2px 4px}
+.cmrep:disabled{opacity:.6}
+.cmx{margin-top:6px;font-size:14.5px;line-height:1.4;color:#e3eaff;word-wrap:break-word;overflow-wrap:anywhere}
+a.cmgo{display:block;text-align:center;text-decoration:none;font-weight:800;padding:12px;border-radius:12px;color:#fff;margin:2px 0 8px;background:linear-gradient(180deg,#4d84ff,#2f63e8)}
