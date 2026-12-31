@@ -201,28 +201,36 @@ function starBtn(id) {
 }
 function fmtLeft(ms) { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'; }
 
-// Player comments: only people with a bet on the token can write one, and they do it in GemBot
+// Player comments: only people with a bet on the token can write one or reply, and they do it in GemBot. Anyone can like.
 function commentsBox(id) {
   const wrap = h('div', { class: 'cmbox' }), list = h('div', { class: 'cmlist' });
   const bot = state.bot && /^https:\/\//.test(state.bot) ? String(state.bot).replace(/\/+$/, '') : '';
+  const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const one = (c, top) => {
+    const rep = h('button', { type: 'button', class: 'cmrep', title: 'Report this comment', 'aria-label': 'Report this comment' }, '⚑');
+    rep.addEventListener('click', async () => { rep.disabled = true; try { await post('/api/comments/report', { id: c.id }); rep.textContent = 'Reported'; } catch (e) { rep.disabled = false; } });
+    const like = h('button', { type: 'button', class: 'cmlike' + (c.liked ? ' on' : ''), 'aria-label': 'Like' });
+    const paintLike = () => { like.textContent = ''; like.className = 'cmlike' + (c.liked ? ' on' : ''); like.append(h('span', null, c.liked ? '♥' : '♡'), h('b', null, String(c.likes || 0))); };
+    paintLike();
+    let busy = false;
+    like.addEventListener('click', async () => { if (busy) return; busy = true; try { const r = await post('/api/comments/like', { id: c.id }); const j = await r.json().catch(() => ({})); if (r.ok) { c.likes = j.likes; c.liked = j.liked; paintLike(); } } catch (e) {} busy = false; });
+    const foot = h('div', { class: 'cmf' }, like);
+    if (top && bot) foot.appendChild(h('a', { class: 'cmreply', target: '_blank', rel: 'noopener noreferrer', href: bot + '?start=xr_' + id + '_' + c.id }, '↩ Reply'));
+    const el = h('div', { class: top ? 'cm' : 'cm cmr' },
+      h('div', { class: 'cmh' }, h('b', null, c.name), c.side ? h('span', { class: 'cmside ' + (c.side === 'UP' || c.side === 'YES' ? 'up' : 'dn') }, c.side) : null, h('span', { class: 'cmt' }, fmtAge(Math.max(0, Date.now() - c.t) / 3600e3) + ' ago'), rep),
+      h('div', { class: 'cmx' }, c.text), foot);
+    if (top && c.replies && c.replies.length) el.appendChild(h('div', { class: 'cmreplies' }, c.replies.map((r) => one(r, false))));
+    return el;
+  };
   const paint = (items) => {
     list.textContent = '';
     if (!items.length) { list.appendChild(h('div', { class: 'note' }, 'No comments yet. Players who bet on this token can write the first one.')); return; }
-    items.forEach((c) => {
-      const rep = h('button', { type: 'button', class: 'cmrep', title: 'Report this comment', 'aria-label': 'Report this comment' }, '⚑');
-      rep.addEventListener('click', async () => {
-        rep.disabled = true;
-        try { await fetch('/api/comments/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: c.id }) }); rep.textContent = 'Reported'; } catch (e) { rep.disabled = false; }
-      });
-      list.appendChild(h('div', { class: 'cm' },
-        h('div', { class: 'cmh' }, h('b', null, c.name), c.side ? h('span', { class: 'cmside ' + (c.side === 'UP' || c.side === 'YES' ? 'up' : 'dn') }, c.side) : null, h('span', { class: 'cmt' }, fmtAge(Math.max(0, Date.now() - c.t) / 3600e3) + ' ago'), rep),
-        h('div', { class: 'cmx' }, c.text)));
-    });
+    items.forEach((c) => list.appendChild(one(c, true)));
   };
   fetch('/api/comments/' + encodeURIComponent(id)).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) paint(j.comments || []); }).catch(() => {});
   wrap.append(h('div', { class: 'sl' }, 'Player comments'), list);
   if (bot) wrap.appendChild(h('a', { class: 'btn cmgo', target: '_blank', rel: 'noopener noreferrer', href: bot + '?start=xc_' + id }, '💬 Comment in GemBot'));
-  wrap.appendChild(h('div', { class: 'note' }, 'Only players with a bet on this token can comment. Comments from players are not advice and are not checked by GEMDEX. Tap ⚑ to report one.'));
+  wrap.appendChild(h('div', { class: 'note' }, 'Only players with a bet on this token can comment or reply. Anyone can like. Comments are not advice and are not checked by GEMDEX. Tap ⚑ to report one.'));
   return wrap;
 }
 function sentimentBox(id) {

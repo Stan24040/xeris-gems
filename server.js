@@ -1335,6 +1335,21 @@ function handlePost(req, res, p) {
     });
   }
 
+  // a visitor likes or unlikes a comment (one like per visitor)
+  if (p === '/api/comments/like') {
+    if (recent(cmLikeHits, ip, 3600e3).length >= 120) return sendJson(res, 429, { error: 'Too many likes. Try again later.' }, true);
+    return readJson(req, res, 256, (b) => {
+      const cid = String(b.id || '');
+      let found = null; for (const a of comments.values()) { const c = a.find((x) => x.id === cid); if (c && !c.hid) { found = c; break; } }
+      if (!found) return sendJson(res, 404, { error: 'Not found' }, true);
+      const ua = String(req.headers['user-agent'] || ''); if (!ua || BOT_RE.test(ua)) return sendJson(res, 400, { error: 'Not allowed' }, true);
+      const me = voterId(req), lk = found.lk || (found.lk = []), i = lk.indexOf(me);
+      if (i >= 0) lk.splice(i, 1); else { if (lk.length >= 2000) return sendJson(res, 503, { error: 'Full' }, true); lk.push(me); }
+      cmLikeHits.get(ip).push(Date.now());
+      if (db) db.collection('comments').updateOne({ id: cid }, { $set: { lk } }).catch(() => {});
+      return sendJson(res, 200, { ok: true, likes: lk.length, liked: i < 0 }, true);
+    });
+  }
   // a visitor flags a comment; three different visitors hide it until the admin looks
   if (p === '/api/comments/report') {
     if (recent(cmReportHits, ip, 3600e3).length >= 10) return sendJson(res, 429, { error: 'Too many reports. Try again later.' }, true);
@@ -1363,12 +1378,14 @@ function handlePost(req, res, p) {
           const cid = String(b.id || ''); let n = 0;
           for (const [tid, a] of comments) { const i = a.findIndex((x) => x.id === cid); if (i >= 0) { a.splice(i, 1); n++; if (!a.length) comments.delete(tid); } }
           if (db) db.collection('comments').deleteOne({ id: cid }).catch(() => {});
+          cmPrune();
           return sendJson(res, 200, { ok: true, removed: n }, true);
         }
         if (b.act === 'ban' && /^[a-f0-9]{8,16}$/.test(String(b.uid || ''))) {
           const uid = String(b.uid); cmBans.add(uid); let n = 0;
           for (const [tid, a] of comments) { const keep = a.filter((x) => x.uid !== uid); n += a.length - keep.length; if (keep.length) comments.set(tid, keep); else comments.delete(tid); }
           if (db) { db.collection('comment_bans').updateOne({ _id: uid }, { $set: { t: Date.now() } }, { upsert: true }).catch(() => {}); db.collection('comments').deleteMany({ uid }).catch(() => {}); }
+          cmPrune();
           return sendJson(res, 200, { ok: true, removed: n }, true);
         }
         return sendJson(res, 400, { error: 'bad request' }, true);
@@ -1379,6 +1396,15 @@ function handlePost(req, res, p) {
       if (tid !== 'xrs' && !(tokens.get(tid) && tokens.get(tid).m)) return sendJson(res, 404, { error: 'Unknown token' }, true);
       if (!/^[a-f0-9]{8,16}$/.test(uid) || !/^Player [A-Z0-9]{4}$/.test(name) || !['', 'UP', 'DOWN', 'YES', 'NO'].includes(side)) return sendJson(res, 400, { error: 'bad request' }, true);
       if (cmBans.has(uid)) return sendJson(res, 403, { error: 'You can no longer comment.' }, true);
+      const pid = String(b.pid || '');
+      let parent = null;
+      if (pid) {
+        if (!/^c[a-z0-9]{6,24}$/.test(pid)) return sendJson(res, 400, { error: 'bad request' }, true);
+        const arr = comments.get(tid) || [];
+        parent = arr.find((x) => x.id === pid && !x.pid && !x.hid);
+        if (!parent) return sendJson(res, 404, { error: 'That comment is gone.' }, true);
+        if (arr.filter((x) => x.pid === pid).length >= 50) return sendJson(res, 400, { error: 'This thread is full.' }, true);
+      }
       const text = cmClean(b.text);
       if (text.length < 2 || text.length > 280) return sendJson(res, 400, { error: 'Write 2 to 280 characters.' }, true);
       if (CM_BAD.test(text)) return sendJson(res, 400, { error: 'No links, usernames, addresses or contract ids in comments.' }, true);
@@ -1386,10 +1412,10 @@ function handlePost(req, res, p) {
       if (hits.length && now - hits[hits.length - 1] < 30e3) return sendJson(res, 429, { error: 'Wait a few seconds before the next comment.' }, true);
       if (hits.length >= 20) return sendJson(res, 429, { error: 'Daily comment limit reached.' }, true);
       hits.push(now); cmPostHits.set(uid, hits);
-      const c = { id: 'c' + now.toString(36) + crypto.randomBytes(3).toString('hex'), uid, name, side, text, t: now, rep: 0, hid: false };
+      const c = { id: 'c' + now.toString(36) + crypto.randomBytes(3).toString('hex'), uid, name, side, text, t: now, rep: 0, hid: false, pid, lk: [] };
       const a = comments.get(tid) || []; a.push(c); while (a.length > 500) { const old = a.shift(); if (db) db.collection('comments').deleteOne({ id: old.id }).catch(() => {}); } comments.set(tid, a);
       if (db) db.collection('comments').insertOne(Object.assign({ tid }, c)).catch((e) => console.log('[db] comment save failed: ' + e.message));
-      return sendJson(res, 200, { ok: true, id: c.id }, true);
+      return sendJson(res, 200, { ok: true, id: c.id, puid: parent ? parent.uid : '' }, true);
     });
   }
   // read-only snapshot for the trading bot, with its own key (SNAPSHOT_KEY), so the bot never holds the admin key
@@ -1623,7 +1649,22 @@ const cmReports = new Set();    // 'ip|comment id', so one visitor reports once
 const cmReportHits = new Map();
 const CM_BAD = /https?:|www\.|t\.me|@[a-z0-9_]{4,}|\b[a-z0-9-]+\.(?:com|io|xyz|org|net|app|me|co|fun|gg|site|link|ly|info)\b|[1-9A-HJ-NP-Za-km-z]{32,}|[a-z0-9]{1,16}-[a-z0-9]{8,12}/i;
 const cmClean = (v) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim();
-function cmPublic(id) { return (comments.get(id) || []).filter((c) => !c.hid).slice(-40).reverse().map((c) => ({ id: c.id, name: c.name, side: c.side, text: c.text, t: c.t })); }
+const cmLikeHits = new Map();
+const cmView = (c, me) => ({ id: c.id, name: c.name, side: c.side, text: c.text, t: c.t, likes: (c.lk || []).length, liked: !!me && (c.lk || []).includes(me) });
+function cmPublic(id, req) {
+  const me = req ? voterId(req) : '', all = (comments.get(id) || []).filter((c) => !c.hid);
+  return all.filter((c) => !c.pid).slice(-40).reverse().map((c) => Object.assign(cmView(c, me), { replies: all.filter((r) => r.pid === c.id).slice(0, 30).map((r) => cmView(r, me)) }));
+}
+// drop replies whose comment no longer exists
+function cmPrune() {
+  for (const [tid, a] of comments) {
+    const ids = new Set(a.map((x) => x.id)), keep = a.filter((x) => !x.pid || ids.has(x.pid));
+    if (keep.length !== a.length) {
+      if (db) db.collection('comments').deleteMany({ id: { $in: a.filter((x) => !keep.includes(x)).map((x) => x.id) } }).catch(() => {});
+      if (keep.length) comments.set(tid, keep); else comments.delete(tid);
+    }
+  }
+}
 function cmKey(req, ip) {
   const SK = process.env.SNAPSHOT_KEY || '';
   if (!SK) return 'off';
@@ -1637,7 +1678,7 @@ async function commentsLoad() {
   try {
     for (const x of await db.collection('comments').find({}).sort({ t: 1 }).toArray()) {
       if (!x || typeof x.id !== 'string' || typeof x.tid !== 'string') continue;
-      const a = comments.get(x.tid) || []; a.push({ id: x.id, uid: x.uid, name: x.name, side: x.side, text: x.text, t: num(x.t), rep: num(x.rep), hid: !!x.hid }); comments.set(x.tid, a);
+      const a = comments.get(x.tid) || []; a.push({ id: x.id, uid: x.uid, name: x.name, side: x.side, text: x.text, t: num(x.t), rep: num(x.rep), hid: !!x.hid, pid: typeof x.pid === 'string' ? x.pid : '', lk: Array.isArray(x.lk) ? x.lk.filter((v) => typeof v === 'string').slice(0, 2000) : [] }); comments.set(x.tid, a);
     }
     for (const b of await db.collection('comment_bans').find({}).toArray()) if (b && typeof b._id === 'string') cmBans.add(b._id);
     console.log('[db] comments loaded: ' + Array.from(comments.values()).reduce((n, a) => n + a.length, 0));
@@ -2094,7 +2135,7 @@ const server = http.createServer((req, res) => {
     if (p.startsWith('/api/comments/')) {
       const id = decodeURIComponent(p.slice('/api/comments/'.length)).toLowerCase();
       if (id !== 'xrs' && !(tokens.get(id) && tokens.get(id).m)) return sendJson(res, 404, { error: 'unknown token' }, true);
-      return sendJson(res, 200, { comments: cmPublic(id) }, true);
+      return sendJson(res, 200, { comments: cmPublic(id, req) }, true);
     }
     if (p.startsWith('/api/sentiment/')) {
       const id = decodeURIComponent(p.slice('/api/sentiment/'.length)).toLowerCase();
